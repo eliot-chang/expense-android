@@ -24,7 +24,7 @@
 
 | 畫面 | 主要動線與檢查 |
 | --- | --- |
-| 新增記錄 | 從「記錄」右上角加號開啟時帶入今天，從日期列開啟時帶入所選日期。日期、金額、類別、備註、幣別依序直排。開啟即聚焦金額。金額鍵盤靠近欄位，完成計算後進入類別選擇。幣別主選單列 TWD、USD、EUR，其餘顯示英文名稱和 ISO 代碼並可搜尋。 |
+| 新增記錄 | 從「記錄」右上角加號開啟時帶入今天，從日期列開啟時帶入所選日期。日期、金額、類別、備註、幣別依序直排。開啟即聚焦金額。金額鍵盤靠近欄位，完成計算後進入類別選擇。選取類別後直接聚焦備註並開啟輸入法。幣別主選單列 TWD、USD、EUR，其餘顯示英文名稱和 ISO 代碼並可搜尋。 |
 | 新增底部動作 | 「儲存」完成後顯示該月記錄。「下一筆」先套用相同驗證並儲存，再開啟以當天日期和空白金額起始的新表單。 |
 | 類別選擇 | 採用雙欄橫式。每格圖示在左、完整類名在右，選取格以外框、填色與無障礙狀態標示。每格至少 60 dp 高，長名稱可換行。順序依列從左到右，與交易類別設定一致，點一下完成選擇。 |
 | 記錄 | 按月份列出每個日期，日期倒序排列，月合計與待換算狀態置頂。空白日只顯示日期列和右端加號。當月初次開啟時定位到今天，可向上捲到未來日期。日期列整列可新增該日交易，點交易列進入編輯。 |
@@ -34,12 +34,12 @@
 | 設定 | 依資料管理、交易類別、雲端備份排列。CSV、ZIP 和備份狀態使用明確文字。交易類別入口的箭頭貼最右。 |
 | 交易類別 | 置中標題和左端返回圖示。列左側的拖曳把手可排序，也能點按把手選擇上移或下移。順序儲存後同步到新增表單。列右端箭頭表示可編輯。刪除確認說明歷史紀錄的處理。 |
 | 圖示圖庫 | 以至少 48 dp 的格子顯示圖示，保留無障礙名稱，格內不顯示文字。可切換字型樣式並依英文名稱搜尋。圖庫首頁顯示目前圖示和常用記帳圖示，其餘可捲動瀏覽。以外框和填色標示目前選取。 |
-| App 圖示 | Android 自適應圖示使用海軍藍底和透明圓餅金幣前景，主要圖案置於 66 dp 安全區，支援 Launcher 形狀裁切。 |
+| App 圖示 | Android 自適應圖示使用石墨底和透明的金屬圓餅金幣前景，主要圖案置於 66 dp 安全區，支援 Launcher 形狀裁切。 |
 
 ## 版本送出前的 QA
 
 1. 在獨立模擬器以合成帳目覆蓋三個根頁和所有子頁。檢查 320–480 dp、淺色與深色、放大字體、空月、長字串，以及列表的最後一列能否抵達。
-2. 核對新增的焦點、日期順序、日曆換日、算式、同列退格置中、分類單選、幣別搜尋和取消。用「下一筆」連續新增兩筆，驗證第一筆存在一次，第二筆表單重設。
+2. 核對新增的焦點、日期順序、日曆換日、算式、同列退格置中、分類單選、選完類別後可直接輸入備註、幣別搜尋和取消。用「下一筆」連續新增兩筆，驗證第一筆存在一次，第二筆表單重設。
 3. 驗證每月日期數、空白日新增、置中標題、編輯保留日期、返回確認、月切換、分類明細和圖表金額。核對焦點到達圖示按鈕時可讀出動作。
 4. 驗證類別圖示從搜尋、選擇、儲存到再次編輯都一致。拖曳與上移下移後重開 App，檢查交易類別和記帳清單的順序。檢查同名類別的錯誤處理和刪除後的歷史。
 5. 驗證 CSV 選檔、匯入確認和 ZIP 儲存選單。測到雲端授權前的畫面時記錄驗證範圍。實際上傳由已授權的測試帳戶驗證。
@@ -62,6 +62,11 @@
 
 - 驗證雙欄類別選擇等寬、左右圖文排列、排序延用和目前選取標示。以 320 dp、150% 字體和深色模式確認長名稱可換行，兩欄均可選取。
 
+## 0.6.2 覆核紀錄
+
+- 驗證從金額完成或直接開啟類別選擇，選取後都能立即輸入備註。取消選擇時不會強制改變焦點，重選類別會保留已輸入的備註。
+- 在 Android 啟動器檢查石墨金屬圖示，核對圓形遮罩、透明前景和主圖辨識度。
+
 ## 圖庫來源
 
 圖庫隨 App 離線提供，採用 [Google Material 圖示庫的固定版本](https://github.com/google/material-design-icons/tree/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7)。
@@ -72,9 +77,9 @@
 
 ## Launcher 圖案素材
 
-使用內建 ImageGen 編輯專案的 Gemini JPEG，轉出透明 PNG，再由 Android 自適應圖示使用 [launcher_pie.png](app/src/main/res/drawable-xxxhdpi/launcher_pie.png)。
+使用內建 ImageGen 編輯 `Gemini_Generated_Image_17rl9s17rl9s17rl.jpeg`，轉出 432 px 透明 PNG，由 Android 自適應圖示使用 [launcher_pie.png](app/src/main/res/drawable-xxxhdpi/launcher_pie.png)。
 
-> Edit the source into the transparent foreground layer for an Android adaptive launcher icon. Extract only the circular spending pie chart and the central dollar coin, retaining the original gloss, green on the left and blue, coral orange and yellow on the right, coin, orientation and relative shapes. Remove the dark rounded square background, white margin and all shadow outside the circle. Keep the full circular emblem centered, about 78% of the total square width, with clean antialiased edges and genuine transparency around it. Preserve the exact dollar symbol $, and add no caption. The input image is the composition and edit target.
+> Use case: background-extraction. The attached JPEG is the edit target. Extract the circular pie-chart emblem and its centered dollar coin as the transparent foreground for an Android launcher icon. Preserve the original graphite left semicircle and five distinct right-hand metal wedges in their original order, their brushed champagne gold and contrasting copper/rose tones, the black dividers, subtle highlights, and the single white dollar sign $. Keep the restrained photographic metal finish, precise radial geometry, and circular proportions. Remove the entire outer black rounded-square tile, its gold border, the white backdrop, and any external shadow. Center the full emblem inside a square with about 14% transparent margins on all sides and clean antialiased edges. Output true alpha transparency, no background, lettering, extra symbol, or additional border.
 
 ## 依據
 

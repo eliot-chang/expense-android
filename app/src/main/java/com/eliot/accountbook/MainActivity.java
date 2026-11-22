@@ -26,6 +26,7 @@ import android.view.ViewConfiguration;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.AdapterView;
@@ -1754,6 +1755,7 @@ public final class MainActivity extends Activity {
                     category = choice.name;
                     updateCategoryButton(choice);
                     categoryButton.setError(null);
+                    if (id == 0) dialog.setOnDismissListener(ignored -> focusNote());
                     dialog.dismiss();
                 });
                 addGridCell(grid, cell);
@@ -1768,6 +1770,29 @@ public final class MainActivity extends Activity {
             if (selectedTile != null) {
                 scroller.post(() -> scroller.scrollTo(0, Math.max(0, selectedTile.getBottom() - scroller.getHeight())));
             }
+        }
+
+        private void focusNote() {
+            if (editor != this || !note.isAttachedToWindow() || !note.requestFocus()) return;
+            note.setSelection(note.length());
+            if (note.hasWindowFocus()) {
+                note.post(this::showNoteKeyboard);
+                return;
+            }
+            ViewTreeObserver observer = note.getViewTreeObserver();
+            observer.addOnWindowFocusChangeListener(new ViewTreeObserver.OnWindowFocusChangeListener() {
+                @Override public void onWindowFocusChanged(boolean focused) {
+                    if (!focused) return;
+                    if (observer.isAlive()) observer.removeOnWindowFocusChangeListener(this);
+                    note.post(Editor.this::showNoteKeyboard);
+                }
+            });
+        }
+
+        private void showNoteKeyboard() {
+            if (editor != this || !note.hasFocus() || !note.hasWindowFocus()) return;
+            InputMethodManager keyboard = getSystemService(InputMethodManager.class);
+            if (keyboard != null) keyboard.showSoftInput(note, InputMethodManager.SHOW_IMPLICIT);
         }
 
         private void updateCategoryButton(Category selected) {
