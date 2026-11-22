@@ -37,7 +37,6 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.ImageButton;
 import android.widget.GridLayout;
-import android.widget.GridView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
@@ -942,12 +941,10 @@ public final class MainActivity extends Activity {
         EditText search = input("", "搜尋圖示英文名稱", InputType.TYPE_CLASS_TEXT);
         search.setSingleLine(true);
         append(wrapper, search, 8);
-        GridView icons = new GridView(this);
-        icons.setNumColumns(GridView.AUTO_FIT);
-        icons.setColumnWidth(dp(48));
-        icons.setHorizontalSpacing(dp(3));
-        icons.setVerticalSpacing(dp(4));
-        icons.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
+        ListView icons = new ListView(this);
+        icons.setItemsCanFocus(true);
+        icons.setDivider(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        icons.setDividerHeight(dp(4));
         TextView empty = emptyMessage("找不到相符圖示");
         FrameLayout results = new FrameLayout(this);
         results.addView(icons, new FrameLayout.LayoutParams(MATCH, MATCH));
@@ -957,10 +954,17 @@ public final class MainActivity extends Activity {
         AlertDialog dialog = alert("選擇圖示")
                 .setView(wrapper).setNegativeButton("取消", null).create();
 
-        IconCells adapter = new IconCells(current, selected -> {
+        IconRows adapter = new IconRows(current, selected -> {
             choose.accept(selected.key);
             hideKeyboard(search);
             dialog.dismiss();
+        });
+        results.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            int columns = Math.max(1, (right - left + dp(4)) / dp(52));
+            if (adapter.columns != columns) {
+                adapter.columns = columns;
+                adapter.notifyDataSetChanged();
+            }
         });
         Runnable filter = () -> {
             MaterialIcons.Style style = styles[Math.max(0, stylePicker.getSelectedItemPosition())];
@@ -983,34 +987,49 @@ public final class MainActivity extends Activity {
         dialog.show();
     }
 
-    private final class IconCells extends BaseAdapter {
+    private final class IconRows extends BaseAdapter {
         private List<MaterialIcons.Icon> icons = new ArrayList<>();
         private final String current;
         private final Consumer<MaterialIcons.Icon> choose;
+        private int columns = 5;
 
-        IconCells(String current, Consumer<MaterialIcons.Icon> choose) {
+        IconRows(String current, Consumer<MaterialIcons.Icon> choose) {
             this.current = current;
             this.choose = choose;
         }
-        @Override public int getCount() { return icons.size(); }
-        @Override public MaterialIcons.Icon getItem(int index) { return icons.get(index); }
-        @Override public long getItemId(int index) { return index; }
+        @Override public int getCount() { return (icons.size() + columns - 1) / columns; }
+        @Override public MaterialIcons.Icon getItem(int row) { return icons.get(row * columns); }
+        @Override public long getItemId(int row) { return row; }
 
         @Override
         public View getView(int position, View recycled, ViewGroup parent) {
-            ImageButton cell = recycled instanceof ImageButton ? (ImageButton) recycled : new ImageButton(MainActivity.this);
-            MaterialIcons.Icon icon = getItem(position);
-            boolean selected = icon.key.equals(current);
-            cell.setLayoutParams(new android.widget.AbsListView.LayoutParams(MATCH, dp(50)));
-            cell.setScaleType(ImageView.ScaleType.CENTER);
-            cell.setImageDrawable(materialIcons.drawable(icon.key, selected ? onActiveContainer : foreground, dp(27)));
-            cell.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
-            cell.setContentDescription(selected ? icon.name + "，目前選取" : icon.name);
-            cell.setFocusable(true);
-            cell.setOnClickListener(view -> choose.accept(icon));
-            cell.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple),
-                    tile(selected ? activeContainer : surface, selected ? action : border, 8), null));
-            return cell;
+            LinearLayout row = recycled instanceof LinearLayout ? (LinearLayout) recycled : horizontal();
+            if (row.getChildCount() != columns) {
+                row.removeAllViews();
+                for (int column = 0; column < columns; column++) {
+                    ImageButton cell = new ImageButton(MainActivity.this);
+                    cell.setScaleType(ImageView.ScaleType.CENTER);
+                    cell.setFocusable(true);
+                    cell.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+                    LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(0, dp(50), 1);
+                    if (column > 0) size.setMarginStart(dp(4));
+                    row.addView(cell, size);
+                }
+            }
+            for (int column = 0; column < columns; column++) {
+                ImageButton cell = (ImageButton) row.getChildAt(column);
+                int index = position * columns + column;
+                cell.setVisibility(index < icons.size() ? View.VISIBLE : View.INVISIBLE);
+                if (index >= icons.size()) continue;
+                MaterialIcons.Icon icon = icons.get(index);
+                boolean selected = icon.key.equals(current);
+                cell.setImageDrawable(materialIcons.drawable(icon.key, selected ? onActiveContainer : foreground, dp(27)));
+                cell.setContentDescription(selected ? icon.name + "，目前選取" : icon.name);
+                cell.setOnClickListener(view -> choose.accept(icon));
+                cell.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple),
+                        tile(selected ? activeContainer : surface, selected ? action : border, 8), null));
+            }
+            return row;
         }
     }
 
