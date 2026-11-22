@@ -1,5 +1,8 @@
+<!-- Google Material Symbols Outlined licensed under Apache-2.0. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:strokeColor="#000000" android:strokeWidth="1.7" android:strokeLineCap="round"
-        android:strokeLineJoin="round" android:pathData="M6,3V10M3,3V8Q3,10 6,10Q9,10 9,8V3M6,10V21M18,3C14,6 14,11 14,13H18M18,3V21" />
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="960" android:viewportHeight="960">
+    <group android:translateX="0" android:translateY="960">
+        <path android:fillColor="#000000" android:pathData="M280-80v-366q-51-14-85.5-56T160-600v-280h80v280h40v-280h80v280h40v-280h80v280q0 56-34.5 98T360-446v366h-80Zm400 0v-320H560v-280q0-83 58.5-141.5T760-880v800h-80Z" />
+    </group>
 </vector>

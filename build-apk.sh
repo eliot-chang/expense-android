@@ -24,7 +24,8 @@ mkdir -p "$staging/classes" "$staging/dex" "$staging/generated"
 "$build_tools/aapt2" compile --dir "$project/app/src/main/res" -o "$staging/resources.zip"
 "$build_tools/aapt2" link -I "$android_jar" \
     --manifest "$project/app/src/main/AndroidManifest.xml" \
-    --java "$staging/generated" --version-code 4 --version-name 0.4.0 \
+    -A "$project/licenses" \
+    --java "$staging/generated" --version-code 5 --version-name 0.5.0 \
     -o "$staging/unsigned.apk" "$staging/resources.zip"
 
 "${java_bin}javac" --release 8 -classpath "$android_jar" \

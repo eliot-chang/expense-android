@@ -17,7 +17,7 @@ final class Currencies {
             if (currency.getDefaultFractionDigits() >= 0 && !code.equals(TWD)
                     && !code.equals("USD") && !code.equals("EUR")) codes.add(code);
         }
-        codes.sort(Comparator.comparing(Currencies::label, java.text.Collator.getInstance(Locale.TAIWAN)));
+        codes.sort(Comparator.comparing(Currencies::label, java.text.Collator.getInstance(Locale.ENGLISH)));
         return codes;
     }
 
@@ -62,6 +62,8 @@ final class Currencies {
 
     static String label(String code) {
         if (TWD.equals(code)) return "新台幣 TWD";
-        return Currency.getInstance(code).getDisplayName(Locale.TAIWAN) + " " + code;
+        if ("USD".equals(code)) return "美元 USD";
+        if ("EUR".equals(code)) return "歐元 EUR";
+        return Currency.getInstance(code).getDisplayName(Locale.ENGLISH) + " · " + code;
     }
 }
