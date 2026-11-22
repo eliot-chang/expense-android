@@ -1,0 +1,13 @@
+<resources>
+    <color name="app_background">#18181B</color>
+    <color name="app_surface">#252428</color>
+    <color name="app_foreground">#FBF3E4</color>
+    <color name="app_secondary">#C8BCAB</color>
+    <color name="app_border">#786C62</color>
+    <color name="app_action">#E9C688</color>
+    <color name="app_on_action">#2D2118</color>
+    <color name="app_ripple">#26FFE3AE</color>
+    <color name="app_navigation_surface">#201F22</color>
+    <color name="app_selected_surface">#4D3C2C</color>
+    <color name="app_on_selected">#FFE3AE</color>
+</resources>

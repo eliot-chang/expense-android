@@ -6,7 +6,6 @@ import android.app.DatePickerDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
-import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -80,8 +79,8 @@ public final class MainActivity extends Activity {
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("uuuu 年 M 月", ZH);
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("M 月 d 日  E", ZH);
     private static final int[] CATEGORY_COLORS = {
-            0xff2363eb, 0xfff97316, 0xff13a355, 0xffad3bce, 0xffed2d70, 0xff14b8c6,
-            0xffffd12e, 0xffb82930, 0xff5040a5, 0xff83bd19, 0xffe697ba, 0xff724b31
+            0xff4285ff, 0xfff97316, 0xff13a355, 0xffad3bce, 0xffed2d70, 0xff14b8c6,
+            0xffffd12e, 0xffe45560, 0xff8f7bee, 0xff83bd19, 0xffe697ba, 0xffc18b65
     };
     private static final String DEFAULT_ACCOUNT = "台幣";
 
@@ -133,20 +132,17 @@ public final class MainActivity extends Activity {
     @Override
     public void onCreate(Bundle state) {
         super.onCreate(state);
-        boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                == Configuration.UI_MODE_NIGHT_YES;
-        background = dark ? 0xff111b16 : 0xfff3f5ef;
-        surface = dark ? 0xff1d2b23 : 0xfffffefa;
-        foreground = dark ? 0xffe6f0e9 : 0xff17281e;
-        secondary = dark ? 0xffa9c1b1 : 0xff4f6656;
-        border = dark ? 0xff43594b : 0xffcbd7cb;
-        action = dark ? 0xffa7dbb9 : 0xff24563e;
-        onAction = dark ? 0xff13291b : Color.WHITE;
-        ripple = dark ? 0x26ffffff : 0x220c3d22;
-        navigationSurface = dark ? 0xff202f26 : 0xffe7eee5;
-        activeContainer = dark ? 0xff365943 : 0xffcfe7d3;
-        onActiveContainer = dark ? 0xffd3eed8 : 0xff123420;
-        getWindow().setNavigationBarColor(navigationSurface);
+        background = getColor(R.color.app_background);
+        surface = getColor(R.color.app_surface);
+        foreground = getColor(R.color.app_foreground);
+        secondary = getColor(R.color.app_secondary);
+        border = getColor(R.color.app_border);
+        action = getColor(R.color.app_action);
+        onAction = getColor(R.color.app_on_action);
+        ripple = getColor(R.color.app_ripple);
+        navigationSurface = getColor(R.color.app_navigation_surface);
+        activeContainer = getColor(R.color.app_selected_surface);
+        onActiveContainer = getColor(R.color.app_on_selected);
 
         ledger = new Ledger(getApplicationContext());
         materialIcons = new MaterialIcons(this);
@@ -433,7 +429,7 @@ public final class MainActivity extends Activity {
 
     private static int categoryColor(int index) {
         return index < CATEGORY_COLORS.length ? CATEGORY_COLORS[index]
-                : Color.HSVToColor(new float[]{(index * 137.5f) % 360, .7f, .82f});
+                : Color.HSVToColor(new float[]{(index * 137.5f) % 360, .60f, .93f});
     }
 
     private static String categoryLabel(String name) { return name.isEmpty() ? "未分類" : name; }
