@@ -1,0 +1,10 @@
+/build/
+/1_original reference/
+.DS_Store
+*.csv
+*.apk
+*.keystore
+*.jks
+.env*
+/.idea/
+/local.properties
