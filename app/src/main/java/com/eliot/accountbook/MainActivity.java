@@ -962,12 +962,10 @@ public final class MainActivity extends Activity {
             hideKeyboard(search);
             dialog.dismiss();
         });
-        icons.setAdapter(adapter);
         Runnable filter = () -> {
             MaterialIcons.Style style = styles[Math.max(0, stylePicker.getSelectedItemPosition())];
             adapter.icons = materialIcons.search(style, search.getText().toString(), current);
-            adapter.notifyDataSetChanged();
-            icons.setSelection(0);
+            icons.setAdapter(adapter);
         };
         stylePicker.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
@@ -1708,47 +1706,48 @@ public final class MainActivity extends Activity {
                 message("請到設定新增交易類別。");
                 return;
             }
-            LinearLayout wrapper = dialogContent();
-            ListView list = new ListView(MainActivity.this);
-            list.setDivider(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
-            list.setDividerHeight(dp(4));
-            list.setAdapter(new BaseAdapter() {
-                @Override public int getCount() { return choices.size(); }
-                @Override public Category getItem(int index) { return choices.get(index); }
-                @Override public long getItemId(int index) { return index; }
-
-                @Override public View getView(int position, View recycled, ViewGroup parent) {
-                    Button row = recycled instanceof Button ? (Button) recycled : fieldButton("");
-                    Category choice = getItem(position);
-                    boolean checked = choice.name.equalsIgnoreCase(selected);
-                    row.setText(choice.name);
-                    row.setMinimumHeight(dp(56));
-                    row.setFocusable(false);
-                    row.setClickable(false);
-                    row.setSelected(checked);
-                    row.setTextColor(checked ? onActiveContainer : foreground);
-                    row.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple),
-                            tile(checked ? activeContainer : surface, checked ? action : border, 8), null));
-                    setCategoryIcons(row, choice.iconKey, checked ? R.drawable.icon_check : 0,
-                            checked ? onActiveContainer : foreground);
-                    return row;
-                }
-            });
-            wrapper.addView(list, new LinearLayout.LayoutParams(MATCH, Math.min(pickerHeight(), dp(60) * choices.size() - dp(4))));
+            GridLayout grid = newGrid(2);
+            grid.setPadding(dp(12), dp(4), dp(12), dp(4));
+            ScrollView scroller = new ScrollView(MainActivity.this);
+            scroller.addView(grid, new ScrollView.LayoutParams(MATCH, WRAP));
             AlertDialog dialog = alert("選擇類別")
-                    .setView(wrapper).setNegativeButton("取消", null).create();
-            list.setOnItemClickListener((parent, view, position, id) -> {
-                category = choices.get(position).name;
-                updateCategoryButton(choices.get(position));
-                categoryButton.setError(null);
-                dialog.dismiss();
-            });
-            dialog.show();
-            for (int index = 0; index < choices.size(); index++) {
-                if (choices.get(index).name.equalsIgnoreCase(selected)) {
-                    list.setSelection(index);
-                    break;
+                    .setView(scroller).setNegativeButton("取消", null).create();
+            Button current = null;
+            for (Category choice : choices) {
+                boolean checked = choice.name.equalsIgnoreCase(selected);
+                int color = checked ? onActiveContainer : foreground;
+                Button cell = fieldButton(choice.name);
+                cell.setMinimumHeight(dp(60));
+                cell.setPadding(dp(8), dp(10), dp(8), dp(10));
+                cell.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_SIMPLE);
+                cell.setTextColor(color);
+                cell.setSelected(checked);
+                if (checked) {
+                    cell.setContentDescription(choice.name + "，目前選取");
+                    current = cell;
                 }
+                cell.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple),
+                        tile(checked ? activeContainer : surface, checked ? action : border, 12), null));
+                cell.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                        materialIcons.drawable(choice.iconKey, color, dp(24)), null, null, null);
+                cell.setCompoundDrawablePadding(dp(6));
+                cell.setOnClickListener(view -> {
+                    category = choice.name;
+                    updateCategoryButton(choice);
+                    categoryButton.setError(null);
+                    dialog.dismiss();
+                });
+                addGridCell(grid, cell);
+            }
+            if (choices.size() == 1) {
+                View spacer = new View(MainActivity.this);
+                spacer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                addGridCell(grid, spacer);
+            }
+            dialog.show();
+            Button selectedTile = current;
+            if (selectedTile != null) {
+                scroller.post(() -> scroller.scrollTo(0, Math.max(0, selectedTile.getBottom() - scroller.getHeight())));
             }
         }
 
