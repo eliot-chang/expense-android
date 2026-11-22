@@ -1,7 +1,8 @@
 package com.eliot.accountbook;
 
-import java.util.Arrays;
 import java.util.Currency;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -9,8 +10,16 @@ import java.util.Map;
 
 final class Currencies {
     static final String TWD = "TWD";
-    static final List<String> COMMON = Arrays.asList(TWD, "JPY", "USD", "EUR", "KRW",
-            "HKD", "CNY", "THB", "SGD", "AUD", "GBP", "VND", "MYR", "CAD", "IDR", "PHP");
+    static List<String> otherCodes() {
+        List<String> codes = new ArrayList<>();
+        for (Currency currency : Currency.getAvailableCurrencies()) {
+            String code = currency.getCurrencyCode();
+            if (currency.getDefaultFractionDigits() >= 0 && !code.equals(TWD)
+                    && !code.equals("USD") && !code.equals("EUR")) codes.add(code);
+        }
+        codes.sort(Comparator.comparing(Currencies::label, java.text.Collator.getInstance(Locale.TAIWAN)));
+        return codes;
+    }
 
     private static final Map<String, String> LEGACY = new LinkedHashMap<>();
 

@@ -6,11 +6,20 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 final class Ledger extends SQLiteOpenHelper {
     private static final String[] FIELDS =
@@ -18,7 +27,7 @@ final class Ledger extends SQLiteOpenHelper {
                     "currency", "fx_rate", "fx_date"};
 
     Ledger(Context context) {
-        super(context, "ledger.db", null, 2);
+        super(context, "ledger.db", null, 3);
     }
 
     @Override
@@ -30,13 +39,19 @@ final class Ledger extends SQLiteOpenHelper {
         database.execSQL("CREATE INDEX entries_date ON entries(date DESC, _id DESC)");
         database.execSQL("CREATE TABLE imports (fingerprint TEXT PRIMARY KEY)");
         createRates(database);
+        createCategories(database);
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase database, int oldVersion, int newVersion) {
-        if (oldVersion != 1 || newVersion != 2) {
+        if (newVersion != 3 || oldVersion < 1 || oldVersion > 2) {
             throw new IllegalStateException("Unsupported schema version: " + newVersion);
         }
+        if (oldVersion == 1) upgradeCurrencies(database);
+        createCategories(database);
+    }
+
+    private void upgradeCurrencies(SQLiteDatabase database) {
         database.execSQL("ALTER TABLE entries ADD COLUMN currency TEXT NOT NULL DEFAULT 'TWD'");
         database.execSQL("ALTER TABLE entries ADD COLUMN fx_rate TEXT");
         database.execSQL("ALTER TABLE entries ADD COLUMN fx_date TEXT");
@@ -58,6 +73,98 @@ final class Ledger extends SQLiteOpenHelper {
         database.execSQL("CREATE TABLE rates (currency TEXT NOT NULL, transaction_date TEXT NOT NULL, "
                 + "fx_rate TEXT NOT NULL, fx_date TEXT NOT NULL, PRIMARY KEY(currency, transaction_date))");
         database.execSQL("CREATE INDEX entries_pending_rate ON entries(currency, date) WHERE fx_rate IS NULL");
+    }
+
+    private void createCategories(SQLiteDatabase database) {
+        database.execSQL("CREATE TABLE categories (name TEXT NOT NULL COLLATE NOCASE PRIMARY KEY, "
+                + "icon INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1)");
+        for (Category category : Category.DEFAULTS) insertCategory(database, category.name, category.icon);
+        try (Cursor cursor = database.rawQuery("SELECT DISTINCT trim(category) FROM entries "
+                + "WHERE trim(category) != ''", null)) {
+            while (cursor.moveToNext()) insertCategory(database, cursor.getString(0), 5);
+        }
+    }
+
+    private static void insertCategory(SQLiteDatabase database, String name, int icon) {
+        if (name.trim().isEmpty()) return;
+        ContentValues values = new ContentValues();
+        values.put("name", name.trim());
+        values.put("icon", icon);
+        database.insertWithOnConflict("categories", null, values, SQLiteDatabase.CONFLICT_IGNORE);
+    }
+
+    List<Category> categories() {
+        List<Category> categories = new ArrayList<>();
+        try (Cursor cursor = getReadableDatabase().rawQuery(
+                "SELECT name, icon FROM categories WHERE active = 1 ORDER BY rowid", null)) {
+            while (cursor.moveToNext()) categories.add(new Category(cursor.getString(0), cursor.getInt(1)));
+        }
+        return categories;
+    }
+
+    void changeCategory(String oldName, String name, int icon) {
+        SQLiteDatabase database = getWritableDatabase();
+        database.beginTransaction();
+        try {
+            boolean renamed = oldName != null && !oldName.equalsIgnoreCase(name);
+            if (oldName == null || renamed) {
+                try (Cursor exists = database.query("categories", new String[]{"active"}, "name = ?",
+                        new String[]{name}, null, null, null)) {
+                    if (exists.moveToFirst()) {
+                        if (exists.getInt(0) == 1 || renamed) throw new IllegalArgumentException("類別名稱已存在。");
+                    } else {
+                        insertCategory(database, name, icon);
+                    }
+                }
+            }
+            ContentValues values = new ContentValues();
+            values.put("name", name);
+            values.put("icon", icon);
+            values.put("active", 1);
+            String match = renamed || oldName == null ? name : oldName;
+            database.update("categories", values, "name = ?", new String[]{match});
+            if (oldName != null) {
+                ContentValues entry = new ContentValues();
+                entry.put("category", name);
+                database.update("entries", entry, "trim(category) = ? COLLATE NOCASE", new String[]{oldName});
+                if (renamed) database.delete("categories", "name = ?", new String[]{oldName});
+            }
+            database.setTransactionSuccessful();
+        } finally {
+            database.endTransaction();
+        }
+    }
+
+    void removeCategory(String name) {
+        ContentValues values = new ContentValues();
+        values.put("active", 0);
+        getWritableDatabase().update("categories", values, "name = ?", new String[]{name});
+    }
+
+    void writeBackup(OutputStream destination) throws IOException {
+        SQLiteDatabase database = getWritableDatabase();
+        database.beginTransactionNonExclusive();
+        try (ZipOutputStream zip = new ZipOutputStream(destination)) {
+            zip.putNextEntry(new ZipEntry("ledger.csv"));
+            PiggyCsv.write(zip, all());
+            zip.closeEntry();
+            JSONArray categories = new JSONArray();
+            try (Cursor cursor = database.rawQuery("SELECT name, icon, active FROM categories ORDER BY rowid", null)) {
+                while (cursor.moveToNext()) {
+                    categories.put(new JSONObject().put("name", cursor.getString(0))
+                            .put("icon", cursor.getInt(1)).put("active", cursor.getInt(2) != 0));
+                }
+            }
+            zip.putNextEntry(new ZipEntry("categories.json"));
+            zip.write(categories.toString().getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+            zip.finish();
+            database.setTransactionSuccessful();
+        } catch (JSONException invalid) {
+            throw new IOException("無法建立類別備份", invalid);
+        } finally {
+            database.endTransaction();
+        }
     }
 
     List<Entry> all() {
@@ -93,7 +200,7 @@ final class Ledger extends SQLiteOpenHelper {
         }
     }
 
-    void saveQuote(String currency, LocalDate transactionDate, FxQuote quote) {
+    int saveQuote(String currency, LocalDate transactionDate, FxQuote quote) {
         SQLiteDatabase database = getWritableDatabase();
         database.beginTransaction();
         try {
@@ -101,21 +208,13 @@ final class Ledger extends SQLiteOpenHelper {
             cache.put("currency", currency);
             cache.put("transaction_date", transactionDate.toString());
             database.insertWithOnConflict("rates", null, cache, SQLiteDatabase.CONFLICT_IGNORE);
-            database.update("entries", quoteValues(quote), "currency = ? AND date = ? AND fx_rate IS NULL",
+            int updated = database.update("entries", quoteValues(quote), "currency = ? AND date = ? AND fx_rate IS NULL",
                     new String[]{currency, transactionDate.toString()});
             database.setTransactionSuccessful();
+            return updated;
         } finally {
             database.endTransaction();
         }
-    }
-
-    List<String> choices(String column) {
-        List<String> result = new ArrayList<>();
-        try (Cursor cursor = getReadableDatabase().query(true, "entries",
-                new String[]{column}, column + " != ''", null, null, null, column, null)) {
-            while (cursor.moveToNext()) result.add(cursor.getString(0));
-        }
-        return result;
     }
 
     void save(Entry entry) {
@@ -148,6 +247,7 @@ final class Ledger extends SQLiteOpenHelper {
             }
             for (Entry entry : batch.entries) {
                 database.insertOrThrow("entries", null, values(entry, cachedOrSavedQuote(entry)));
+                insertCategory(database, entry.category, 5);
             }
             database.setTransactionSuccessful();
             return batch.entries.size();

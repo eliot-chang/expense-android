@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DatePickerDialog;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
@@ -21,31 +22,36 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.WindowManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.BaseAdapter;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.GridLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.text.NumberFormat;
+import java.text.DateFormat;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Date;
 import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -59,18 +65,16 @@ import java.util.function.Consumer;
 public final class MainActivity extends Activity {
     private static final int PICK_CSV = 10;
     private static final int CREATE_CSV = 11;
+    private static final int CREATE_BACKUP = 12;
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
     private static final Locale ZH = Locale.TAIWAN;
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("uuuu/MM/dd（E）", ZH);
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("uuuu 年 M 月", ZH);
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("M 月 d 日  E", ZH);
-    private static final List<String> CATEGORIES = Arrays.asList(
-            "Eat", "Dance", "Body", "生活用品", "娛樂", "其他", "Medical",
-            "進修", "房租", "交通", "服飾", "服務訂閱");
     private static final int[] CATEGORY_COLORS = {
-            0xff347357, 0xff6866b6, 0xffc46f42, 0xff2e7a93, 0xffad5477, 0xff698345,
-            0xffb48a2d, 0xffaa513e, 0xff5377a7, 0xff728f85, 0xff8c658a, 0xffb67581
+            0xff2363eb, 0xfff97316, 0xff13a355, 0xffad3bce, 0xffed2d70, 0xff14b8c6,
+            0xffffd12e, 0xffb82930, 0xff5040a5, 0xff83bd19, 0xffe697ba, 0xff724b31
     };
     private static final String DEFAULT_ACCOUNT = "台幣";
 
@@ -94,7 +98,13 @@ public final class MainActivity extends Activity {
     private Screen screen = Screen.ADD;
     private YearMonth month = YearMonth.now();
     private boolean calendarOpen;
+    private String analysisCategory;
+    private boolean managingCategories;
     private boolean csvBusy;
+    private TextView backupStatus;
+    private final SharedPreferences.OnSharedPreferenceChangeListener backupListener = (prefs, key) -> {
+        if (backupStatus != null) updateBackupStatus();
+    };
     private final ExecutorService fxExecutor = Executors.newFixedThreadPool(3);
     private final Map<String, List<Consumer<FxQuote>>> fxRequests = new LinkedHashMap<>();
     private final Set<String> attemptedMonthQuotes = new LinkedHashSet<>();
@@ -129,11 +139,14 @@ public final class MainActivity extends Activity {
         getWindow().setNavigationBarColor(navigationSurface);
 
         ledger = new Ledger(getApplicationContext());
+        DropboxBackup.preferences(this).registerOnSharedPreferenceChangeListener(backupListener);
         Bundle savedEditor = state == null ? null : state.getBundle("editor");
         if (state != null) {
             screen = Screen.valueOf(state.getString("screen", Screen.ADD.name()));
             month = YearMonth.parse(state.getString("month", month.toString()));
             calendarOpen = state.getBoolean("calendar");
+            analysisCategory = state.getString("analysisCategory");
+            managingCategories = state.getBoolean("managingCategories");
         }
         if (savedEditor == null) {
             renderScreen();
@@ -147,6 +160,8 @@ public final class MainActivity extends Activity {
         state.putString("screen", screen.name());
         state.putString("month", month.toString());
         state.putBoolean("calendar", calendarOpen);
+        state.putString("analysisCategory", analysisCategory);
+        state.putBoolean("managingCategories", managingCategories);
         if (editor != null) {
             state.putBundle("editor", editor.snapshot());
             state.putBundle("original", editor.original);
@@ -156,6 +171,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        DropboxBackup.preferences(this).unregisterOnSharedPreferenceChangeListener(backupListener);
         fxExecutor.shutdownNow();
         ledger.close();
         super.onDestroy();
@@ -165,6 +181,12 @@ public final class MainActivity extends Activity {
     public void onBackPressed() {
         if (editor != null) {
             editor.back();
+        } else if (screen == Screen.ANALYSIS && analysisCategory != null) {
+            analysisCategory = null;
+            showAnalysis();
+        } else if (screen == Screen.SETTINGS && managingCategories) {
+            managingCategories = false;
+            showSettings();
         } else if (screen != Screen.RECORDS) {
             openScreen(Screen.RECORDS);
         } else {
@@ -174,6 +196,9 @@ public final class MainActivity extends Activity {
 
     private void openScreen(Screen next) {
         attemptedMonthQuotes.clear();
+        if (next != Screen.ANALYSIS) analysisCategory = null;
+        if (next != Screen.SETTINGS) managingCategories = false;
+        if (next != Screen.SETTINGS) backupStatus = null;
         screen = next;
         editor = null;
         renderScreen();
@@ -207,7 +232,7 @@ public final class MainActivity extends Activity {
         if (entries.isEmpty()) {
             list.addFooterView(emptyMessage("這個月還沒有記錄"), null, false);
         }
-        list.setAdapter(new EntryRows(entries));
+        list.setAdapter(new EntryRows(entries, true));
         list.setOnItemClickListener((items, view, position, id) -> {
             Object item = items.getItemAtPosition(position);
             if (item instanceof HistoryRow) {
@@ -232,8 +257,7 @@ public final class MainActivity extends Activity {
         row.addView(previous, new LinearLayout.LayoutParams(dp(48), WRAP));
         Button label = button(MONTH.format(month), false);
         label.setContentDescription(MONTH.format(month) + "，選擇月份");
-        label.setOnClickListener(view -> chooseDate("選擇月份", month.atDay(1),
-                date -> changeMonth(YearMonth.from(date))));
+        label.setOnClickListener(view -> chooseMonth());
         LinearLayout.LayoutParams center = new LinearLayout.LayoutParams(0, WRAP, 1);
         center.setMargins(dp(8), 0, dp(8), 0);
         row.addView(label, center);
@@ -247,8 +271,41 @@ public final class MainActivity extends Activity {
 
     private void changeMonth(YearMonth selected) {
         month = selected;
+        analysisCategory = null;
         attemptedMonthQuotes.clear();
         renderScreen();
+    }
+
+    private void chooseMonth() {
+        int[] year = {month.getYear()};
+        LinearLayout wrapper = dialogContent();
+        LinearLayout heading = horizontal();
+        TextView value = text(year[0] + " 年", 20, foreground, true);
+        value.setGravity(Gravity.CENTER);
+        Button previous = button("‹", false);
+        previous.setContentDescription("上一年");
+        previous.setOnClickListener(view -> value.setText(--year[0] + " 年"));
+        Button next = button("›", false);
+        next.setContentDescription("下一年");
+        next.setOnClickListener(view -> value.setText(++year[0] + " 年"));
+        heading.addView(previous, new LinearLayout.LayoutParams(dp(48), WRAP));
+        heading.addView(value, new LinearLayout.LayoutParams(0, WRAP, 1));
+        heading.addView(next, new LinearLayout.LayoutParams(dp(48), WRAP));
+        append(wrapper, heading, 0);
+        GridLayout grid = newGrid(3);
+        append(wrapper, grid, 8);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("選擇月份").setView(wrapper)
+                .setNegativeButton("取消", null).create();
+        for (int number = 1; number <= 12; number++) {
+            int selectedMonth = number;
+            Button cell = button(number + " 月", false);
+            cell.setOnClickListener(view -> {
+                changeMonth(YearMonth.of(year[0], selectedMonth));
+                dialog.dismiss();
+            });
+            addGridCell(grid, cell);
+        }
+        dialog.show();
     }
 
     private LinearLayout calendar() {
@@ -290,6 +347,10 @@ public final class MainActivity extends Activity {
     }
 
     private void showAnalysis() {
+        if (analysisCategory != null) {
+            showCategoryDetails();
+            return;
+        }
         LinearLayout page = page();
         append(page, pageTitle("分析"), 0);
         append(page, monthControls(), 10);
@@ -301,15 +362,48 @@ public final class MainActivity extends Activity {
         MonthlySummary summary = MonthlySummary.spending(entries);
         append(report, spendingTotal(summary), 14);
         append(report, categoryChart(summary), 12);
+        append(report, dailyChart(summary), 12);
+        showPage(page, true);
+        refreshPendingQuotes(entries);
+    }
+
+    private void showCategoryDetails() {
+        LinearLayout page = page();
+        Button back = button("返回分析", false);
+        back.setOnClickListener(view -> {
+            analysisCategory = null;
+            showAnalysis();
+        });
+        append(page, back, 0);
+        append(page, pageTitle(categoryLabel(analysisCategory)), 12);
+        append(page, text(MONTH.format(month), 16, secondary, false), 4);
+        List<Entry> entries = new ArrayList<>();
+        for (Entry entry : ledger.inMonth(month)) {
+            if ("支出".equals(entry.type) && entry.category.trim().equals(analysisCategory)) entries.add(entry);
+        }
+        append(page, spendingTotal(MonthlySummary.spending(entries), "類別支出"), 10);
+        ListView list = new ListView(this);
+        list.setDivider(null);
+        if (entries.isEmpty()) list.addFooterView(emptyMessage("這個類別沒有記錄"), null, false);
+        list.setAdapter(new EntryRows(entries, false));
+        list.setOnItemClickListener((items, item, position, id) -> {
+            HistoryRow row = (HistoryRow) items.getItemAtPosition(position);
+            if (row != null && row.entry != null) showEditor(row.entry, row.date, false);
+        });
+        page.addView(list, new LinearLayout.LayoutParams(MATCH, 0, 1));
         showPage(page, true);
         refreshPendingQuotes(entries);
     }
 
     private View spendingTotal(MonthlySummary summary) {
+        return spendingTotal(summary, "本月支出");
+    }
+
+    private View spendingTotal(MonthlySummary summary, String label) {
         LinearLayout card = vertical();
         card.setBackground(tile(activeContainer, activeContainer, 20));
         card.setPadding(dp(16), dp(12), dp(16), dp(12));
-        append(card, text("本月支出", 14, onActiveContainer, true), 0);
+        append(card, text(label, 14, onActiveContainer, true), 0);
         append(card, text((summary.converted ? "約 " : "") + "NT$ " + money(summary.expense),
                 26, onActiveContainer, true), 4);
         if (summary.pending != 0) {
@@ -336,43 +430,80 @@ public final class MainActivity extends Activity {
         if (positiveTotal.signum() > 0) {
             List<Float> sweeps = new ArrayList<>();
             List<Integer> colors = new ArrayList<>();
-            for (Map.Entry<String, BigDecimal> category : categories) {
+            for (int index = 0; index < categories.size(); index++) {
+                Map.Entry<String, BigDecimal> category = categories.get(index);
                 if (category.getValue().signum() <= 0) break;
                 sweeps.add(category.getValue().multiply(BigDecimal.valueOf(360))
                         .divide(positiveTotal, 6, RoundingMode.HALF_UP).floatValue());
-                colors.add(categoryColor(category.getKey()));
+                colors.add(categoryColor(index));
             }
             LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(MATCH, dp(210));
             size.topMargin = dp(8);
-            card.addView(new SpendingPie(this, sweeps, colors), size);
+            card.addView(new SpendingPie(this, sweeps, colors,
+                    index -> openCategoryDetails(categories.get(index).getKey())), size);
         }
-        for (Map.Entry<String, BigDecimal> category : categories) {
+        for (int index = 0; index < categories.size(); index++) {
+            Map.Entry<String, BigDecimal> category = categories.get(index);
             BigDecimal value = category.getValue();
             String share = value.signum() > 0 ? value.multiply(BigDecimal.valueOf(100))
                     .divide(positiveTotal, 1, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString() + "%" : "";
-            append(card, categoryLine(category.getKey(), value, share), 10);
+            append(card, categoryLine(category.getKey(), value, share, categoryColor(index)), 2);
         }
         return card;
     }
 
-    private int categoryColor(String label) {
-        int index = CATEGORIES.indexOf(label);
-        return CATEGORY_COLORS[index >= 0 ? index : Math.floorMod(label.hashCode(), CATEGORY_COLORS.length)];
+    private static int categoryColor(int index) {
+        return index < CATEGORY_COLORS.length ? CATEGORY_COLORS[index]
+                : Color.HSVToColor(new float[]{(index * 137.5f) % 360, .7f, .82f});
     }
 
-    private LinearLayout categoryLine(String category, BigDecimal amount, String share) {
+    private static String categoryLabel(String name) { return name.isEmpty() ? "未分類" : name; }
+
+    private void openCategoryDetails(String category) {
+        analysisCategory = category;
+        showCategoryDetails();
+    }
+
+    private LinearLayout categoryLine(String category, BigDecimal amount, String share, int color) {
         LinearLayout row = horizontal();
+        row.setMinimumHeight(dp(48));
+        row.setFocusable(true);
+        row.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), null, tile(surface, surface, 8)));
+        row.setOnClickListener(view -> openCategoryDetails(category));
+        row.setContentDescription(categoryLabel(category) + "，NT$ " + money(amount)
+                + (share.isEmpty() ? "" : "，" + share) + "，查看明細");
         View dot = new View(this);
-        int color = categoryColor(category);
         dot.setBackground(tile(color, color, 6));
         LinearLayout.LayoutParams dotSize = new LinearLayout.LayoutParams(dp(10), dp(10));
         dotSize.rightMargin = dp(10);
         row.addView(dot, dotSize);
-        row.addView(text(category.isEmpty() ? "未分類" : category, 15, foreground, false),
+        row.addView(text(categoryLabel(category), 15, foreground, false),
                 new LinearLayout.LayoutParams(0, WRAP, 1));
         TextView value = text(money(amount) + (share.isEmpty() ? "" : "  ·  " + share), 15, foreground, true);
         row.addView(value, new LinearLayout.LayoutParams(WRAP, WRAP));
+        TextView chevron = text("  ›", 20, secondary, false);
+        row.addView(chevron, new LinearLayout.LayoutParams(WRAP, WRAP));
         return row;
+    }
+
+    private View dailyChart(MonthlySummary summary) {
+        LinearLayout card = vertical();
+        card.setBackground(tile(surface, surface, 20));
+        card.setPadding(dp(16), dp(14), dp(16), dp(14));
+        append(card, text("每日支出", 18, foreground, true), 0);
+        YearMonth chartMonth = month;
+        TextView selected = text("", 14, secondary, false);
+        selected.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        append(card, text("金額（NT$）", 12, secondary, false), 10);
+        DailySpendingBars bars = new DailySpendingBars(this, chartMonth, summary.days, secondary, border, action,
+                day -> selected.setText(day + " 日  ·  NT$ "
+                        + money(summary.days.getOrDefault(chartMonth.atDay(day), BigDecimal.ZERO))));
+        card.addView(bars, new LinearLayout.LayoutParams(MATCH, dp(178)));
+        TextView x = text("日期", 12, secondary, false);
+        x.setGravity(Gravity.END);
+        append(card, x, 0);
+        append(card, selected, 4);
+        return card;
     }
 
     private void refreshPendingQuotes(List<Entry> entries) {
@@ -415,7 +546,7 @@ public final class MainActivity extends Activity {
             try (Ledger worker = new Ledger(getApplicationContext())) {
                 result = worker.cachedQuote(currency, date);
                 if (result == null) result = Frankfurter.historical(currency, date);
-                worker.saveQuote(currency, date, result);
+                if (worker.saveQuote(currency, date, result) > 0) BackupJobs.changed(getApplicationContext());
             } catch (IOException | RuntimeException unavailable) {
                 result = null;
             }
@@ -430,6 +561,10 @@ public final class MainActivity extends Activity {
     }
 
     private void showSettings() {
+        if (managingCategories) {
+            showCategorySettings();
+            return;
+        }
         LinearLayout page = page();
         append(page, pageTitle("設定"), 0);
         LinearLayout settings = vertical();
@@ -440,10 +575,240 @@ public final class MainActivity extends Activity {
         Button importCsv = button("匯入 CSV", false);
         importCsv.setOnClickListener(view -> openCsv(false));
         append(settings, importCsv, 8);
+        Button categories = fieldButton("交易類別   ›");
+        categories.setOnClickListener(view -> {
+            managingCategories = true;
+            showCategorySettings();
+        });
+        append(settings, categories, 18);
+        addBackupSettings(settings);
         ScrollView scroller = new ScrollView(this);
         scroller.addView(settings);
         page.addView(scroller, new LinearLayout.LayoutParams(MATCH, 0, 1));
         showPage(page, true);
+    }
+
+    private void addBackupSettings(LinearLayout settings) {
+        append(settings, text("雲端備份", 17, foreground, true), 22);
+        backupStatus = text("", 14, secondary, false);
+        backupStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        append(settings, backupStatus, 6);
+        updateBackupStatus();
+        if (DropboxBackup.connected(this)) {
+            android.widget.Switch automatic = new android.widget.Switch(this);
+            automatic.setText("Dropbox 自動備份");
+            automatic.setMinHeight(dp(48));
+            automatic.setChecked(BackupJobs.automatic(this));
+            automatic.setOnCheckedChangeListener((view, enabled) -> BackupJobs.configure(this, enabled));
+            append(settings, automatic, 6);
+            Button now = button("立即備份到 Dropbox", true);
+            now.setOnClickListener(view -> {
+                BackupJobs.now(this);
+                message("備份已排程。");
+            });
+            append(settings, now, 6);
+            Button disconnect = button("解除連結 Dropbox", false);
+            disconnect.setOnClickListener(view -> new AlertDialog.Builder(this).setTitle("解除連結 Dropbox？")
+                    .setNegativeButton("取消", null).setPositiveButton("解除連結", (dialog, which) -> {
+                        BackupJobs.disconnect(this);
+                        showSettings();
+                    }).show());
+            append(settings, disconnect, 6);
+        } else {
+            Button connect = button("連結 Dropbox", true);
+            connect.setOnClickListener(view -> startDropboxLink());
+            append(settings, connect, 8);
+        }
+        Button local = button("匯出備份檔", false);
+        local.setOnClickListener(view -> openBackupFile());
+        append(settings, local, 8);
+    }
+
+    private void updateBackupStatus() {
+        SharedPreferences prefs = DropboxBackup.preferences(this);
+        long success = prefs.getLong("lastSuccess", 0);
+        String status = DropboxBackup.connected(this) ? "Dropbox 已連結" : "尚未連結雲端帳戶";
+        if (success != 0) status += "\n上次備份 " + DateFormat.getDateTimeInstance().format(new Date(success));
+        String error = prefs.getString("lastError", "");
+        if (!error.isEmpty()) status += "\n" + error;
+        backupStatus.setText(status);
+    }
+
+    private void startDropboxLink() {
+        LinearLayout wrapper = dialogContent();
+        append(wrapper, text("在 Dropbox App Console 建立 App Folder 應用程式，啟用 files.content.write。",
+                14, secondary, false), 0);
+        EditText key = input("", "Dropbox App Key", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        append(wrapper, key, 10);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("連結 Dropbox").setView(wrapper)
+                .setNegativeButton("取消", null).setPositiveButton("開啟授權頁", null).create();
+        dialog.setOnShowListener(shown -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            try {
+                DropboxBackup.Flow flow = new DropboxBackup.Flow(key.getText().toString().trim());
+                startActivity(new Intent(Intent.ACTION_VIEW, flow.authorization));
+                dialog.dismiss();
+                finishDropboxLink(flow);
+            } catch (IllegalArgumentException invalid) {
+                key.setError("請輸入有效的 Dropbox App Key。");
+            } catch (Exception unavailable) {
+                message("無法開啟 Dropbox 授權頁。");
+            }
+        }));
+        dialog.show();
+    }
+
+    private void finishDropboxLink(DropboxBackup.Flow flow) {
+        LinearLayout wrapper = dialogContent();
+        EditText code = input("", "貼上 Dropbox 提供的一次性授權碼",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        append(wrapper, code, 0);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("輸入 Dropbox 授權碼").setView(wrapper)
+                .setNegativeButton("取消", null).setPositiveButton("連結", null).create();
+        dialog.setOnShowListener(shown -> {
+            Button connect = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            connect.setOnClickListener(view -> {
+                String value = code.getText().toString().trim();
+                if (value.isEmpty()) {
+                    code.setError("請貼上授權碼。");
+                    return;
+                }
+                connect.setEnabled(false);
+                new Thread(() -> {
+                    try {
+                        String refresh = DropboxBackup.exchange(flow, value);
+                        runOnUiThread(() -> {
+                            if (!isDestroyed() && dialog.isShowing()) completeDropboxLink(dialog, flow.appKey, refresh);
+                        });
+                    } catch (Exception unavailable) {
+                        runOnUiThread(() -> {
+                            if (!dialog.isShowing()) return;
+                            connect.setEnabled(true);
+                            code.setError("授權未完成，請檢查授權碼後再試。");
+                        });
+                    }
+                }, "link-dropbox").start();
+            });
+        });
+        dialog.show();
+    }
+
+    private void completeDropboxLink(AlertDialog dialog, String key, String refresh) {
+        try {
+            DropboxBackup.connect(this, key, refresh);
+            BackupJobs.configure(this, true);
+            BackupJobs.now(this);
+            dialog.dismiss();
+            showSettings();
+        } catch (Exception unavailable) {
+            dialog.dismiss();
+            message("無法儲存 Dropbox 授權，請重新連結。");
+        }
+    }
+
+    private void openBackupFile() {
+        if (csvBusy) return;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("application/zip").putExtra(Intent.EXTRA_TITLE, "我的記帳備份-" + LocalDate.now() + ".zip");
+        try {
+            csvBusy = true;
+            startActivityForResult(intent, CREATE_BACKUP);
+        } catch (android.content.ActivityNotFoundException unavailable) {
+            csvBusy = false;
+            message("無法選擇備份檔案位置。");
+        }
+    }
+
+    private void writeBackupFile(Uri uri) {
+        new Thread(() -> {
+            try (Ledger worker = new Ledger(getApplicationContext())) {
+                ByteArrayOutputStream payload = new ByteArrayOutputStream();
+                worker.writeBackup(payload);
+                try (OutputStream stream = getContentResolver().openOutputStream(uri, "wt")) {
+                    if (stream == null) throw new IOException("無法開啟備份位置");
+                    payload.writeTo(stream);
+                }
+                runOnUiThread(() -> {
+                    csvBusy = false;
+                    if (!isDestroyed() && !isFinishing()) message("已匯出備份檔。");
+                });
+            } catch (IOException | RuntimeException failure) {
+                runOnUiThread(() -> csvFailed("無法匯出備份", "請確認儲存位置後再試。"));
+            }
+        }, "write-local-backup").start();
+    }
+
+    private void showCategorySettings() {
+        backupStatus = null;
+        LinearLayout page = page();
+        Button back = button("返回設定", false);
+        back.setOnClickListener(view -> {
+            managingCategories = false;
+            showSettings();
+        });
+        append(page, back, 0);
+        append(page, pageTitle("交易類別"), 12);
+        Button add = button("新增類別", true);
+        add.setOnClickListener(view -> editCategory(null));
+        append(page, add, 12);
+        ScrollView list = new ScrollView(this);
+        LinearLayout rows = vertical();
+        for (Category category : ledger.categories()) {
+            Button row = fieldButton(category.name);
+            setButtonIcon(row, Category.ICONS[category.icon], false);
+            row.setOnClickListener(view -> editCategory(category));
+            append(rows, row, 6);
+        }
+        list.addView(rows);
+        page.addView(list, new LinearLayout.LayoutParams(MATCH, 0, 1));
+        showPage(page, true);
+    }
+
+    private void editCategory(Category original) {
+        LinearLayout wrapper = dialogContent();
+        EditText name = input(original == null ? "" : original.name, "類別名稱", InputType.TYPE_CLASS_TEXT);
+        name.setSingleLine(true);
+        name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(40)});
+        label(wrapper, "類別名稱", name, 0);
+        Spinner icons = new Spinner(this);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item,
+                Category.ICON_LABELS);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        icons.setAdapter(adapter);
+        icons.setSelection(original == null ? 5 : original.icon);
+        label(wrapper, "圖示", icons, 12);
+        AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle(original == null ? "新增類別" : "編輯類別")
+                .setView(wrapper).setNegativeButton("取消", null).setPositiveButton("儲存", null);
+        if (original != null) builder.setNeutralButton("刪除", (dialog, which) -> confirmCategoryRemoval(original));
+        AlertDialog dialog = builder.create();
+        dialog.setOnShowListener(shown -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(view -> {
+                    String value = name.getText().toString().trim();
+                    if (value.isEmpty()) {
+                        name.setError("請填寫類別名稱。");
+                        return;
+                    }
+                    try {
+                        ledger.changeCategory(original == null ? null : original.name, value,
+                                icons.getSelectedItemPosition());
+                    } catch (IllegalArgumentException duplicate) {
+                        name.setError(duplicate.getMessage());
+                        return;
+                    }
+                    BackupJobs.changed(this);
+                    dialog.dismiss();
+                    showCategorySettings();
+                }));
+        dialog.show();
+    }
+
+    private void confirmCategoryRemoval(Category category) {
+        new AlertDialog.Builder(this).setTitle("刪除「" + category.name + "」？")
+                .setMessage("既有交易會保留這個類別。")
+                .setNegativeButton("取消", null).setPositiveButton("刪除", (dialog, which) -> {
+                    ledger.removeCategory(category.name);
+                    BackupJobs.changed(this);
+                    showCategorySettings();
+                }).show();
     }
 
     private void showEditor(Entry entry, LocalDate date, boolean topLevel) {
@@ -494,13 +859,17 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request != PICK_CSV && request != CREATE_CSV) return;
+        if (request != PICK_CSV && request != CREATE_CSV && request != CREATE_BACKUP) return;
         if (result != RESULT_OK || data == null || data.getData() == null) {
             csvBusy = false;
             return;
         }
         Uri uri = data.getData();
         csvBusy = true;
+        if (request == CREATE_BACKUP) {
+            writeBackupFile(uri);
+            return;
+        }
         if (request == CREATE_CSV) {
             writeExport(uri);
             return;
@@ -552,6 +921,7 @@ public final class MainActivity extends Activity {
         new Thread(() -> {
             try (Ledger worker = new Ledger(getApplicationContext())) {
                 int count = worker.addImport(batch);
+                if (count > 0) BackupJobs.changed(getApplicationContext());
                 runOnUiThread(() -> {
                     csvBusy = false;
                     if (isDestroyed() || isFinishing()) return;
@@ -705,6 +1075,35 @@ public final class MainActivity extends Activity {
         return button;
     }
 
+    private void setButtonIcon(Button button, int resource, boolean above) {
+        android.graphics.drawable.Drawable icon = getDrawable(resource).mutate();
+        icon.setTint(foreground);
+        if (above) button.setCompoundDrawablesWithIntrinsicBounds(null, icon, null, null);
+        else button.setCompoundDrawablesRelativeWithIntrinsicBounds(icon, null, null, null);
+        button.setCompoundDrawablePadding(dp(7));
+    }
+
+    private LinearLayout dialogContent() {
+        LinearLayout wrapper = vertical();
+        wrapper.setPadding(dp(20), dp(12), dp(20), dp(12));
+        return wrapper;
+    }
+
+    private GridLayout newGrid(int columns) {
+        GridLayout grid = new GridLayout(this);
+        grid.setColumnCount(columns);
+        return grid;
+    }
+
+    private void addGridCell(GridLayout grid, View child) {
+        GridLayout.LayoutParams size = new GridLayout.LayoutParams();
+        size.width = 0;
+        size.height = WRAP;
+        size.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f);
+        size.setMargins(dp(3), dp(3), dp(3), dp(3));
+        grid.addView(child, size);
+    }
+
     private EditText input(String value, String hint, int type) {
         EditText input = new EditText(this);
         input.setInputType(type);
@@ -766,8 +1165,10 @@ public final class MainActivity extends Activity {
 
     private class EntryRows extends BaseAdapter {
         private final List<HistoryRow> rows = new ArrayList<>();
+        private final boolean addDates;
 
-        EntryRows(List<Entry> entries) {
+        EntryRows(List<Entry> entries, boolean addDates) {
+            this.addDates = addDates;
             LocalDate priorDate = null;
             for (Entry entry : entries) {
                 if (!entry.date.equals(priorDate)) {
@@ -779,6 +1180,8 @@ public final class MainActivity extends Activity {
         }
 
         @Override public int getViewTypeCount() { return 2; }
+        @Override public boolean areAllItemsEnabled() { return addDates; }
+        @Override public boolean isEnabled(int position) { return addDates || getItem(position).entry != null; }
         @Override public int getItemViewType(int position) { return getItem(position).entry == null ? 0 : 1; }
         @Override public int getCount() { return rows.size(); }
         @Override public HistoryRow getItem(int position) { return rows.get(position); }
@@ -792,8 +1195,8 @@ public final class MainActivity extends Activity {
                 day.setMinHeight(dp(48));
                 day.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
                 day.setPadding(dp(10), 0, dp(10), 0);
-                day.setText(DAY.format(record.date) + "   ＋");
-                day.setContentDescription(DATE.format(record.date) + "，新增記錄");
+                day.setText(DAY.format(record.date) + (addDates ? "   ＋" : ""));
+                day.setContentDescription(DATE.format(record.date) + (addDates ? "，新增記錄" : ""));
                 return day;
             }
             EntryRow row = recycled instanceof EntryRow ? (EntryRow) recycled : new EntryRow();
@@ -978,27 +1381,101 @@ public final class MainActivity extends Activity {
         private void openCategory() {
             closeKeypad();
             hideKeyboard(amount);
+            List<Category> choices = ledger.categories();
             String selected = category.trim();
-            chooseValue("類別", categoryChoices(selected), selected, value -> {
-                category = value;
-                categoryButton.setText(value);
-                categoryButton.setError(null);
-            });
+            if (!selected.isEmpty() && choices.stream().noneMatch(choice -> choice.name.equalsIgnoreCase(selected))) {
+                choices.add(new Category(selected, 5));
+            }
+            if (choices.isEmpty()) {
+                message("請到設定新增交易類別。");
+                return;
+            }
+            GridLayout grid = newGrid(3);
+            grid.setPadding(dp(14), dp(8), dp(14), dp(8));
+            ScrollView scroller = new ScrollView(MainActivity.this);
+            scroller.addView(grid);
+            AlertDialog dialog = new AlertDialog.Builder(MainActivity.this).setTitle("選擇類別")
+                    .setView(scroller).setNegativeButton("取消", null).create();
+            for (Category choice : choices) {
+                Button cell = button(choice.name, false);
+                cell.setMinHeight(dp(70));
+                cell.setMaxLines(2);
+                cell.setTextSize(13);
+                cell.setPadding(dp(5), dp(8), dp(5), dp(8));
+                setButtonIcon(cell, Category.ICONS[choice.icon], true);
+                if (choice.name.equalsIgnoreCase(selected)) cell.setBackground(new RippleDrawable(
+                        ColorStateList.valueOf(ripple), tile(activeContainer, activeContainer, 14), null));
+                cell.setOnClickListener(view -> {
+                    category = choice.name;
+                    categoryButton.setText(category);
+                    categoryButton.setError(null);
+                    dialog.dismiss();
+                });
+                addGridCell(grid, cell);
+            }
+            dialog.show();
         }
 
         private void chooseCurrency() {
-            List<String> options = new ArrayList<>(Currencies.COMMON);
-            if (!options.contains(currency)) options.add(currency);
-            String[] labels = new String[options.size()];
-            for (int i = 0; i < options.size(); i++) labels[i] = Currencies.label(options.get(i));
+            List<String> primary = Arrays.asList(Currencies.TWD, "USD", "EUR");
+            String[] labels = {Currencies.label(Currencies.TWD), Currencies.label("USD"), Currencies.label("EUR"),
+                    primary.contains(currency) ? "其他幣別" : "其他幣別 · " + currency};
             new AlertDialog.Builder(MainActivity.this).setTitle("選擇幣別")
-                    .setSingleChoiceItems(labels, options.indexOf(currency), (dialog, index) -> {
-                        selectCurrency(options.get(index));
+                    .setSingleChoiceItems(labels, primary.contains(currency) ? primary.indexOf(currency) : 3,
+                            (dialog, index) -> {
                         dialog.dismiss();
+                        if (index == 3) searchCurrencies();
+                        else selectCurrency(primary.get(index));
                     })
-                    .setNeutralButton("其他幣別", (dialog, which) ->
-                            customValue("幣別", value -> selectCurrency(Currencies.code(value))))
                     .setNegativeButton("取消", null).show();
+        }
+
+        private void searchCurrencies() {
+            LinearLayout wrapper = dialogContent();
+            EditText search = input("", "搜尋名稱或代碼，例如 JPY", InputType.TYPE_CLASS_TEXT);
+            search.setSingleLine(true);
+            append(wrapper, search, 0);
+            List<String> codes = Currencies.otherCodes();
+            List<String> visible = new ArrayList<>();
+            ArrayAdapter<String> adapter = new ArrayAdapter<>(MainActivity.this,
+                    android.R.layout.simple_list_item_single_choice, new ArrayList<>());
+            ListView list = new ListView(MainActivity.this);
+            list.setAdapter(adapter);
+            list.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
+            wrapper.addView(list, new LinearLayout.LayoutParams(MATCH, dp(280)));
+            AlertDialog dialog = new AlertDialog.Builder(MainActivity.this).setTitle("其他幣別")
+                    .setView(wrapper).setNegativeButton("取消", null).create();
+            Consumer<String> filter = query -> {
+                String token = query.trim().toLowerCase(Locale.ROOT);
+                visible.clear();
+                adapter.setNotifyOnChange(false);
+                adapter.clear();
+                for (String code : codes) {
+                    String label = Currencies.label(code);
+                    if (label.toLowerCase(Locale.ROOT).contains(token)
+                            || java.util.Currency.getInstance(code).getDisplayName(Locale.ENGLISH)
+                                    .toLowerCase(Locale.ROOT).contains(token)) {
+                        visible.add(code);
+                        adapter.add(label);
+                    }
+                }
+                adapter.notifyDataSetChanged();
+                list.clearChoices();
+                if (visible.contains(currency)) list.setItemChecked(visible.indexOf(currency), true);
+            };
+            search.addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+                @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
+                    filter.accept(text.toString());
+                }
+                @Override public void afterTextChanged(Editable text) {}
+            });
+            list.setOnItemClickListener((items, item, position, id) -> {
+                selectCurrency(visible.get(position));
+                dialog.dismiss();
+            });
+            filter.accept("");
+            dialog.show();
         }
 
         private void selectCurrency(String selected) {
@@ -1047,12 +1524,16 @@ public final class MainActivity extends Activity {
             keypad.setPadding(dp(6), dp(2), dp(6), dp(6));
             keypad.setBackground(tile(background, border, 12));
             String[][] rows = {{"1", "2", "3", "+"}, {"4", "5", "6", "−"}, {"7", "8", "9", "×"},
-                    {".", "0", "=", "÷"}, {"清除", "退格", "完成"}};
+                    {".", "0", "=", "÷"}, {"AC", "退格", "完成"}};
             for (String[] keys : rows) {
                 LinearLayout row = horizontal();
                 for (int index = 0; index < keys.length; index++) {
                     String key = keys[index];
-                    Button button = button(key, "完成".equals(key));
+                    Button button = button("退格".equals(key) ? "" : key, "完成".equals(key));
+                    if ("退格".equals(key)) {
+                        setButtonIcon(button, R.drawable.key_backspace, true);
+                        button.setContentDescription("退格");
+                    }
                     button.setFocusable(true);
                     LinearLayout.LayoutParams margin = new LinearLayout.LayoutParams(0, WRAP, 1);
                     if (index != 0) margin.leftMargin = dp(5);
@@ -1073,7 +1554,7 @@ public final class MainActivity extends Activity {
                 calculate();
                 return;
             }
-            if ("清除".equals(key)) {
+            if ("AC".equals(key)) {
                 amount.setText("");
                 return;
             }
@@ -1124,7 +1605,7 @@ public final class MainActivity extends Activity {
                 closeKeypad();
                 return;
             }
-            leave(() -> openScreen(Screen.RECORDS));
+            leave(() -> openScreen(screen == Screen.ANALYSIS ? Screen.ANALYSIS : Screen.RECORDS));
         }
 
         private void leave(Runnable transition) {
@@ -1165,7 +1646,8 @@ public final class MainActivity extends Activity {
             }
             hideKeyboard(amount);
             month = YearMonth.from(date);
-            openScreen(Screen.RECORDS);
+            BackupJobs.changed(MainActivity.this);
+            openScreen(screen == Screen.ANALYSIS ? Screen.ANALYSIS : Screen.RECORDS);
             message(id == 0 ? "已新增記錄。" : "已儲存修改。");
         }
 
@@ -1197,50 +1679,4 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private List<String> categoryChoices(String selected) {
-        LinkedHashSet<String> values = new LinkedHashSet<>(CATEGORIES);
-        for (String category : ledger.choices("category")) {
-            if (!category.trim().isEmpty()) values.add(category.trim());
-        }
-        if (!selected.isEmpty()) values.add(selected);
-        return new ArrayList<>(values);
-    }
-
-    private void chooseValue(String label, List<String> values, String selected, Consumer<String> set) {
-        new AlertDialog.Builder(this).setTitle("選擇" + label)
-                .setSingleChoiceItems(values.toArray(new String[0]), values.indexOf(selected), (dialog, which) -> {
-                    set.accept(values.get(which));
-                    dialog.dismiss();
-                })
-                .setNeutralButton("自訂" + label, (dialog, which) -> customValue(label, set))
-                .setNegativeButton("取消", null).show();
-    }
-
-    private void customValue(String label, Consumer<String> set) {
-        EditText value = input("", "幣別".equals(label) ? "幣別代碼，例如 CHF" : label, InputType.TYPE_CLASS_TEXT);
-        FrameLayout wrapper = new FrameLayout(this);
-        wrapper.setPadding(dp(20), dp(8), dp(20), 0);
-        wrapper.addView(value, new FrameLayout.LayoutParams(MATCH, WRAP));
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("自訂" + label)
-                .setView(wrapper).setNegativeButton("取消", null).setPositiveButton("確定", null).create();
-        dialog.setOnShowListener(shown -> {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
-                String edited = value.getText().toString().trim();
-                if (edited.isEmpty()) value.setError("請填寫" + label + "。");
-                else {
-                    try {
-                        set.accept(edited);
-                        dialog.dismiss();
-                    } catch (IllegalArgumentException invalid) {
-                        value.setError("請輸入有效的幣別代碼。");
-                    }
-                }
-            });
-            value.requestFocus();
-        });
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
-        }
-        dialog.show();
-    }
 }
