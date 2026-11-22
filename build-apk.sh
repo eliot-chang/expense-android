@@ -19,13 +19,15 @@ fi
 mkdir -p "$project/build"
 staging="$(mktemp -d "$project/build/staging.XXXXXX")"
 trap 'rm -rf "$staging"' EXIT
-mkdir -p "$staging/classes" "$staging/dex" "$staging/generated"
+mkdir -p "$staging/classes" "$staging/dex" "$staging/generated" "$staging/assets"
+cp -R "$project/app/src/main/assets/." "$staging/assets/"
+cp "$project/licenses/material-design-icons.txt" "$staging/assets/"
 
 "$build_tools/aapt2" compile --dir "$project/app/src/main/res" -o "$staging/resources.zip"
 "$build_tools/aapt2" link -I "$android_jar" \
     --manifest "$project/app/src/main/AndroidManifest.xml" \
-    -A "$project/licenses" \
-    --java "$staging/generated" --version-code 5 --version-name 0.5.0 \
+    -A "$staging/assets" \
+    --java "$staging/generated" --version-code 6 --version-name 0.6.0 \
     -o "$staging/unsigned.apk" "$staging/resources.zip"
 
 "${java_bin}javac" --release 8 -classpath "$android_jar" \

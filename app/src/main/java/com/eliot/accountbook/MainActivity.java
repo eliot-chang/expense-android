@@ -19,12 +19,16 @@ import android.text.InputFilter;
 import android.text.InputType;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.view.DragEvent;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.ViewConfiguration;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.AdapterView;
 import android.widget.BaseAdapter;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -33,9 +37,11 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.ImageButton;
 import android.widget.GridLayout;
+import android.widget.GridView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -80,7 +86,6 @@ public final class MainActivity extends Activity {
     private static final String DEFAULT_ACCOUNT = "台幣";
 
     private enum Screen {
-        ADD("新增", R.drawable.nav_add),
         RECORDS("記錄", R.drawable.nav_records),
         ANALYSIS("分析", R.drawable.nav_analysis),
         SETTINGS("設定", R.drawable.nav_settings);
@@ -95,8 +100,13 @@ public final class MainActivity extends Activity {
     }
 
     private Ledger ledger;
+    private MaterialIcons materialIcons;
+    private ListView recordsList;
+    private int recordsPosition;
+    private int recordsOffset;
+    private LocalDate recordsDate;
     private Editor editor;
-    private Screen screen = Screen.ADD;
+    private Screen screen = Screen.RECORDS;
     private YearMonth month = YearMonth.now();
     private String analysisCategory;
     private boolean managingCategories;
@@ -139,14 +149,21 @@ public final class MainActivity extends Activity {
         getWindow().setNavigationBarColor(navigationSurface);
 
         ledger = new Ledger(getApplicationContext());
+        materialIcons = new MaterialIcons(this);
         DropboxBackup.preferences(this).registerOnSharedPreferenceChangeListener(backupListener);
         Bundle savedEditor = state == null ? null : state.getBundle("editor");
         if (state != null) {
-            screen = Screen.valueOf(state.getString("screen", Screen.ADD.name()));
+            String savedScreen = state.getString("screen", Screen.RECORDS.name());
+            screen = "ADD".equals(savedScreen) ? Screen.RECORDS : Screen.valueOf(savedScreen);
+            recordsPosition = state.getInt("recordsPosition");
+            recordsOffset = state.getInt("recordsOffset");
+            String anchor = state.getString("recordsDate");
+            if (anchor != null) recordsDate = LocalDate.parse(anchor);
             month = YearMonth.parse(state.getString("month", month.toString()));
             analysisCategory = state.getString("analysisCategory");
             managingCategories = state.getBoolean("managingCategories");
         }
+        if (state == null) recordsDate = LocalDate.now();
         if (savedEditor == null) {
             renderScreen();
         } else {
@@ -156,7 +173,11 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onSaveInstanceState(Bundle state) {
+        rememberRecordPosition();
         state.putString("screen", screen.name());
+        state.putInt("recordsPosition", recordsPosition);
+        state.putInt("recordsOffset", recordsOffset);
+        if (recordsDate != null) state.putString("recordsDate", recordsDate.toString());
         state.putString("month", month.toString());
         state.putString("analysisCategory", analysisCategory);
         state.putBoolean("managingCategories", managingCategories);
@@ -193,6 +214,7 @@ public final class MainActivity extends Activity {
     }
 
     private void openScreen(Screen next) {
+        rememberRecordPosition();
         attemptedMonthQuotes.clear();
         if (next != Screen.ANALYSIS) analysisCategory = null;
         if (next != Screen.SETTINGS) managingCategories = false;
@@ -204,7 +226,6 @@ public final class MainActivity extends Activity {
 
     private void renderScreen() {
         switch (screen) {
-            case ADD: showEditor(null, LocalDate.now(), true); break;
             case RECORDS: showRecords(); break;
             case ANALYSIS: showAnalysis(); break;
             case SETTINGS: showSettings(); break;
@@ -212,29 +233,40 @@ public final class MainActivity extends Activity {
     }
 
     private void showRecords() {
+        rememberRecordPosition();
         LinearLayout page = page();
-        append(page, pageTitle("記錄"), 0);
+        append(page, titleBar("記錄", null, iconButton(R.drawable.icon_add, "新增記錄",
+                () -> showEditor(null, LocalDate.now()))), 0);
         append(page, monthControls(), 10);
         List<Entry> entries = ledger.inMonth(month);
         append(page, spendingTotal(MonthlySummary.spending(entries)), 10);
         ListView list = new ListView(this);
         list.setDivider(null);
-        if (entries.isEmpty()) {
-            list.addFooterView(emptyMessage("這個月還沒有記錄"), null, false);
-        }
-        list.setAdapter(new EntryRows(entries, true));
+        EntryRows rows = new EntryRows(entries, month);
+        list.setAdapter(rows);
         list.setOnItemClickListener((items, view, position, id) -> {
-            Object item = items.getItemAtPosition(position);
-            if (item instanceof HistoryRow) {
-                HistoryRow row = (HistoryRow) item;
-                showEditor(row.entry, row.date, false);
-            }
+            HistoryRow row = rows.getItem(position);
+            showEditor(row.entry, row.date);
         });
         LinearLayout.LayoutParams listParams = new LinearLayout.LayoutParams(MATCH, 0, 1);
         listParams.topMargin = dp(8);
         page.addView(list, listParams);
         showPage(page, true);
+        recordsList = list;
+        if (recordsDate != null) {
+            recordsPosition = rows.positionOf(recordsDate);
+            recordsOffset = 0;
+            recordsDate = null;
+        }
+        list.setSelectionFromTop(Math.min(recordsPosition, rows.getCount() - 1), recordsOffset);
         refreshPendingQuotes(entries);
+    }
+
+    private void rememberRecordPosition() {
+        if (recordsList == null || !recordsList.isAttachedToWindow()) return;
+        recordsPosition = recordsList.getFirstVisiblePosition();
+        View row = recordsList.getChildAt(0);
+        recordsOffset = row == null ? 0 : row.getTop();
     }
 
     private LinearLayout monthControls() {
@@ -256,6 +288,10 @@ public final class MainActivity extends Activity {
     }
 
     private void changeMonth(YearMonth selected) {
+        recordsList = null;
+        recordsPosition = 0;
+        recordsOffset = 0;
+        recordsDate = LocalDate.now();
         month = selected;
         analysisCategory = null;
         attemptedMonthQuotes.clear();
@@ -278,7 +314,7 @@ public final class MainActivity extends Activity {
         append(wrapper, heading, 0);
         GridLayout grid = newGrid(3);
         append(wrapper, grid, 8);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("選擇月份").setView(wrapper)
+        AlertDialog dialog = alert("選擇月份").setView(wrapper)
                 .setNegativeButton("取消", null).create();
         for (int number = 1; number <= 12; number++) {
             int selectedMonth = number;
@@ -328,10 +364,10 @@ public final class MainActivity extends Activity {
         ListView list = new ListView(this);
         list.setDivider(null);
         if (entries.isEmpty()) list.addFooterView(emptyMessage("這個類別沒有記錄"), null, false);
-        list.setAdapter(new EntryRows(entries, false));
+        list.setAdapter(new EntryRows(entries, null));
         list.setOnItemClickListener((items, item, position, id) -> {
             HistoryRow row = (HistoryRow) items.getItemAtPosition(position);
-            if (row != null && row.entry != null) showEditor(row.entry, row.date, false);
+            if (row != null && row.entry != null) showEditor(row.entry, row.date);
         });
         page.addView(list, new LinearLayout.LayoutParams(MATCH, 0, 1));
         showPage(page, true);
@@ -551,7 +587,7 @@ public final class MainActivity extends Activity {
             });
             append(settings, now, 6);
             Button disconnect = button("解除連結 Dropbox", false);
-            disconnect.setOnClickListener(view -> new AlertDialog.Builder(this).setTitle("解除連結 Dropbox？")
+            disconnect.setOnClickListener(view -> alert("解除連結 Dropbox？")
                     .setNegativeButton("取消", null).setPositiveButton("解除連結", (dialog, which) -> {
                         BackupJobs.disconnect(this);
                         showSettings();
@@ -583,7 +619,7 @@ public final class MainActivity extends Activity {
                 14, secondary, false), 0);
         EditText key = input("", "Dropbox App Key", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         append(wrapper, key, 10);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("連結 Dropbox").setView(wrapper)
+        AlertDialog dialog = alert("連結 Dropbox").setView(wrapper)
                 .setNegativeButton("取消", null).setPositiveButton("開啟授權頁", null).create();
         dialog.setOnShowListener(shown -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             try {
@@ -605,7 +641,7 @@ public final class MainActivity extends Activity {
         EditText code = input("", "貼上 Dropbox 提供的一次性授權碼",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         append(wrapper, code, 0);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("輸入 Dropbox 授權碼").setView(wrapper)
+        AlertDialog dialog = alert("輸入 Dropbox 授權碼").setView(wrapper)
                 .setNegativeButton("取消", null).setPositiveButton("連結", null).create();
         dialog.setOnShowListener(shown -> {
             Button connect = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
@@ -681,6 +717,10 @@ public final class MainActivity extends Activity {
     }
 
     private void showCategorySettings() {
+        showCategorySettings(0);
+    }
+
+    private void showCategorySettings(int scrollY) {
         backupStatus = null;
         LinearLayout page = page();
         append(page, subpageTitle("交易類別", "返回設定", () -> {
@@ -692,15 +732,150 @@ public final class MainActivity extends Activity {
         append(page, add, 12);
         ScrollView list = new ScrollView(this);
         LinearLayout rows = vertical();
-        for (Category category : ledger.categories()) {
+        List<Category> categories = ledger.categories();
+        CategoryDrag drag = new CategoryDrag(list, rows, categories);
+        for (int index = 0; index < categories.size(); index++) {
+            Category category = categories.get(index);
+            LinearLayout line = horizontal();
+            int position = index;
+            ImageButton handle = iconButton(R.drawable.icon_drag, "排序 " + category.name,
+                    () -> drag.showActions(position));
+            drag.setHandle(handle, line, position);
+            line.addView(handle, new LinearLayout.LayoutParams(dp(48), dp(48)));
             Button row = fieldButton(category.name);
-            setButtonIcons(row, Category.ICONS[category.icon], R.drawable.icon_next);
+            setCategoryIcons(row, category.iconKey, R.drawable.icon_next, foreground);
             row.setOnClickListener(view -> editCategory(category));
-            append(rows, row, 6);
+            line.addView(row, new LinearLayout.LayoutParams(0, WRAP, 1));
+            append(rows, line, 6);
         }
         list.addView(rows);
         page.addView(list, new LinearLayout.LayoutParams(MATCH, 0, 1));
         showPage(page, true);
+        if (scrollY > 0) list.post(() -> list.scrollTo(0, scrollY));
+    }
+
+    private final class CategoryDrag {
+        private final ScrollView list;
+        private final LinearLayout rows;
+        private final List<Category> categories;
+        private int target = -1;
+        private int scrollStep;
+        private float pointerY;
+        private final Runnable autoScroll = new Runnable() {
+            @Override public void run() {
+                if (scrollStep == 0 || !list.isAttachedToWindow()) return;
+                list.scrollBy(0, scrollStep);
+                highlight(positionAt(pointerY));
+                list.postOnAnimation(this);
+            }
+        };
+
+        CategoryDrag(ScrollView list, LinearLayout rows, List<Category> categories) {
+            this.list = list;
+            this.rows = rows;
+            this.categories = categories;
+            list.setOnDragListener((view, event) -> onDrag(event));
+        }
+
+        void setHandle(ImageButton handle, View row, int position) {
+            int threshold = ViewConfiguration.get(MainActivity.this).getScaledTouchSlop();
+            float[] initialY = {0};
+            handle.setOnLongClickListener(view -> start(row, position));
+            handle.setOnTouchListener((view, event) -> {
+                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    initialY[0] = event.getRawY();
+                    view.getParent().requestDisallowInterceptTouchEvent(true);
+                } else if (event.getActionMasked() == MotionEvent.ACTION_MOVE
+                        && Math.abs(event.getRawY() - initialY[0]) > threshold) {
+                    view.cancelLongPress();
+                    view.setPressed(false);
+                    return start(row, position);
+                } else if (event.getActionMasked() == MotionEvent.ACTION_UP
+                        || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                    view.getParent().requestDisallowInterceptTouchEvent(false);
+                }
+                return false;
+            });
+        }
+
+        private boolean start(View row, int position) {
+            return categories.size() > 1 && row.startDragAndDrop(null, new View.DragShadowBuilder(row), position, 0);
+        }
+
+        void showActions(int position) {
+            List<String> labels = new ArrayList<>();
+            List<Integer> destinations = new ArrayList<>();
+            if (position > 0) {
+                labels.add("上移一格");
+                destinations.add(position - 1);
+            }
+            if (position < categories.size() - 1) {
+                labels.add("下移一格");
+                destinations.add(position + 1);
+            }
+            if (labels.isEmpty()) return;
+            alert("排序 " + categories.get(position).name)
+                    .setItems(labels.toArray(new String[0]), (dialog, which) -> move(position, destinations.get(which)))
+                    .setNegativeButton("取消", null).show();
+        }
+
+        private boolean onDrag(DragEvent event) {
+            if (!(event.getLocalState() instanceof Integer)) return false;
+            switch (event.getAction()) {
+                case DragEvent.ACTION_DRAG_LOCATION:
+                    pointerY = event.getY();
+                    highlight(positionAt(pointerY));
+                    int step = pointerY < dp(42) ? -dp(8)
+                            : pointerY > list.getHeight() - dp(42) ? dp(8) : 0;
+                    if (scrollStep == 0 && step != 0) list.postOnAnimation(autoScroll);
+                    scrollStep = step;
+                    break;
+                case DragEvent.ACTION_DROP:
+                    move((int) event.getLocalState(), positionAt(event.getY()));
+                    clear();
+                    break;
+                case DragEvent.ACTION_DRAG_EXITED:
+                case DragEvent.ACTION_DRAG_ENDED:
+                    clear();
+                    break;
+                default:
+                    break;
+            }
+            return true;
+        }
+
+        private int positionAt(float y) {
+            float rowY = y + list.getScrollY();
+            for (int index = 0; index < rows.getChildCount(); index++) {
+                if (rowY < rows.getChildAt(index).getBottom()) return index;
+            }
+            return rows.getChildCount() - 1;
+        }
+
+        private void highlight(int next) {
+            if (next == target) return;
+            if (target >= 0) rows.getChildAt(target).setForeground(null);
+            target = next;
+            if (target >= 0) rows.getChildAt(target).setForeground(tile(Color.TRANSPARENT, action, 8));
+        }
+
+        private void clear() {
+            scrollStep = 0;
+            list.removeCallbacks(autoScroll);
+            highlight(-1);
+        }
+
+        private void move(int source, int destination) {
+            if (source == destination || destination < 0) return;
+            try {
+                if (ledger.moveCategory(categories.get(source).name, categories.get(destination).name)) {
+                    BackupJobs.changed(MainActivity.this);
+                    showCategorySettings(list.getScrollY());
+                }
+            } catch (RuntimeException failure) {
+                message("類別順序未能儲存。");
+            }
+        }
     }
 
     private void editCategory(Category original) {
@@ -709,12 +884,11 @@ public final class MainActivity extends Activity {
         name.setSingleLine(true);
         name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(40)});
         label(wrapper, "類別名稱", name, 0);
-        int[] icon = {original == null ? 5 : original.icon};
+        String[] icon = {original == null ? Category.DEFAULT_ICON : original.iconKey};
         Button preview = fieldButton("");
         Runnable update = () -> {
-            preview.setText(Category.ICON_LABELS[icon[0]]);
-            preview.setContentDescription("選擇圖示，目前是" + Category.ICON_LABELS[icon[0]]);
-            setButtonIcons(preview, Category.ICONS[icon[0]], R.drawable.icon_next);
+            preview.setContentDescription("選擇圖示，目前是 " + materialIcons.nameOf(icon[0]));
+            setCategoryIcons(preview, icon[0], R.drawable.icon_next, foreground);
         };
         preview.setOnClickListener(view -> {
             hideKeyboard(name);
@@ -725,7 +899,7 @@ public final class MainActivity extends Activity {
         });
         update.run();
         label(wrapper, "圖示", preview, 12);
-        AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle(original == null ? "新增類別" : "編輯類別")
+        AlertDialog.Builder builder = alert(original == null ? "新增類別" : "編輯類別")
                 .setView(wrapper).setNegativeButton("取消", null).setPositiveButton("儲存", null);
         if (original != null) builder.setNeutralButton("刪除", (dialog, which) -> confirmCategoryRemoval(original));
         AlertDialog dialog = builder.create();
@@ -750,24 +924,104 @@ public final class MainActivity extends Activity {
         dialog.show();
     }
 
-    private void chooseCategoryIcon(int current, Consumer<Integer> choose) {
-        GridLayout grid = pickerGrid(3);
-        ScrollView scroller = new ScrollView(this);
-        scroller.addView(grid);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("選擇圖示")
-                .setView(scroller).setNegativeButton("取消", null).create();
-        for (int index = 0; index < Category.ICONS.length; index++) {
-            int selected = index;
-            addGridCell(grid, pickerTile(Category.ICON_LABELS[index], Category.ICONS[index], current == index, () -> {
-                choose.accept(selected);
-                dialog.dismiss();
-            }));
-        }
+    private void chooseCategoryIcon(String current, Consumer<String> choose) {
+        LinearLayout wrapper = dialogContent();
+        wrapper.setFocusableInTouchMode(true);
+        MaterialIcons.Style[] styles = MaterialIcons.Style.values();
+        List<String> names = new ArrayList<>();
+        for (MaterialIcons.Style style : styles) names.add(style.label);
+        Spinner stylePicker = new Spinner(this, Spinner.MODE_DROPDOWN);
+        stylePicker.setContentDescription("Material 圖示樣式");
+        stylePicker.setMinimumHeight(dp(48));
+        ArrayAdapter<String> styleNames = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, names);
+        styleNames.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        stylePicker.setAdapter(styleNames);
+        stylePicker.setSelection(materialIcons.styleOf(current).ordinal());
+        append(wrapper, stylePicker, 0);
+
+        EditText search = input("", "搜尋圖示英文名稱", InputType.TYPE_CLASS_TEXT);
+        search.setSingleLine(true);
+        append(wrapper, search, 8);
+        GridView icons = new GridView(this);
+        icons.setNumColumns(GridView.AUTO_FIT);
+        icons.setColumnWidth(dp(48));
+        icons.setHorizontalSpacing(dp(3));
+        icons.setVerticalSpacing(dp(4));
+        icons.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
+        TextView empty = emptyMessage("找不到相符圖示");
+        FrameLayout results = new FrameLayout(this);
+        results.addView(icons, new FrameLayout.LayoutParams(MATCH, MATCH));
+        results.addView(empty, new FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER));
+        icons.setEmptyView(empty);
+        wrapper.addView(results, new LinearLayout.LayoutParams(MATCH, pickerHeight()));
+        AlertDialog dialog = alert("選擇圖示")
+                .setView(wrapper).setNegativeButton("取消", null).create();
+
+        IconCells adapter = new IconCells(current, selected -> {
+            choose.accept(selected.key);
+            hideKeyboard(search);
+            dialog.dismiss();
+        });
+        icons.setAdapter(adapter);
+        Runnable filter = () -> {
+            MaterialIcons.Style style = styles[Math.max(0, stylePicker.getSelectedItemPosition())];
+            adapter.icons = materialIcons.search(style, search.getText().toString(), current);
+            adapter.notifyDataSetChanged();
+            icons.setSelection(0);
+        };
+        stylePicker.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                filter.run();
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence text, int start, int before, int count) { filter.run(); }
+            @Override public void afterTextChanged(Editable text) {}
+        });
+        filter.run();
+        wrapper.requestFocus();
         dialog.show();
     }
 
+    private final class IconCells extends BaseAdapter {
+        private List<MaterialIcons.Icon> icons = new ArrayList<>();
+        private final String current;
+        private final Consumer<MaterialIcons.Icon> choose;
+
+        IconCells(String current, Consumer<MaterialIcons.Icon> choose) {
+            this.current = current;
+            this.choose = choose;
+        }
+        @Override public int getCount() { return icons.size(); }
+        @Override public MaterialIcons.Icon getItem(int index) { return icons.get(index); }
+        @Override public long getItemId(int index) { return index; }
+
+        @Override
+        public View getView(int position, View recycled, ViewGroup parent) {
+            ImageButton cell = recycled instanceof ImageButton ? (ImageButton) recycled : new ImageButton(MainActivity.this);
+            MaterialIcons.Icon icon = getItem(position);
+            boolean selected = icon.key.equals(current);
+            cell.setLayoutParams(new android.widget.AbsListView.LayoutParams(MATCH, dp(50)));
+            cell.setScaleType(ImageView.ScaleType.CENTER);
+            cell.setImageDrawable(materialIcons.drawable(icon.key, selected ? onActiveContainer : foreground, dp(27)));
+            cell.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+            cell.setContentDescription(selected ? icon.name + "，目前選取" : icon.name);
+            cell.setFocusable(true);
+            cell.setOnClickListener(view -> choose.accept(icon));
+            cell.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple),
+                    tile(selected ? activeContainer : surface, selected ? action : border, 8), null));
+            return cell;
+        }
+    }
+
+    private int pickerHeight() {
+        return dp(Math.min(360, getResources().getConfiguration().screenHeightDp / 2));
+    }
+
     private void confirmCategoryRemoval(Category category) {
-        new AlertDialog.Builder(this).setTitle("刪除「" + category.name + "」？")
+        alert("刪除「" + category.name + "」？")
                 .setMessage("既有交易會保留這個類別。")
                 .setNegativeButton("取消", null).setPositiveButton("刪除", (dialog, which) -> {
                     ledger.removeCategory(category.name);
@@ -776,9 +1030,9 @@ public final class MainActivity extends Activity {
                 }).show();
     }
 
-    private void showEditor(Entry entry, LocalDate date, boolean topLevel) {
+    private void showEditor(Entry entry, LocalDate date) {
+        rememberRecordPosition();
         Bundle values = new Bundle();
-        values.putBoolean("topLevel", topLevel);
         values.putLong("id", entry == null ? 0 : entry.id);
         values.putString("date", date.toString());
         values.putString("amount", entry == null ? "" : Entry.decimal(entry.amount));
@@ -872,8 +1126,7 @@ public final class MainActivity extends Activity {
 
     private void previewImport(PiggyCsv.Batch batch) {
         if (isDestroyed() || isFinishing()) return;
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("匯入舊帳")
+        AlertDialog dialog = alert("匯入舊帳")
                 .setMessage("新增 " + batch.entries.size() + " 筆記錄？已有的記錄會保留。")
                 .setNegativeButton("取消", (view, which) -> csvBusy = false)
                 .setPositiveButton("匯入", (view, which) -> writeImport(batch))
@@ -906,7 +1159,7 @@ public final class MainActivity extends Activity {
     private void csvFailed(String title, String reason) {
         csvBusy = false;
         if (isDestroyed() || isFinishing()) return;
-        new AlertDialog.Builder(this).setTitle(title)
+        alert(title)
                 .setMessage(reason)
                 .setPositiveButton("好", null).show();
     }
@@ -919,21 +1172,25 @@ public final class MainActivity extends Activity {
         return layout;
     }
 
-    private TextView pageTitle(String title) {
+    private LinearLayout pageTitle(String title) {
+        return titleBar(title, null, null);
+    }
+
+    private LinearLayout titleBar(String title, View left, View right) {
+        LinearLayout row = horizontal();
+        row.setMinimumHeight(dp(48));
+        row.addView(left == null ? new View(this) : left, new LinearLayout.LayoutParams(dp(48), dp(48)));
         TextView heading = text(title, 28, foreground, false);
+        heading.setGravity(Gravity.CENTER);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
-        return heading;
+        row.addView(heading, new LinearLayout.LayoutParams(0, WRAP, 1));
+        row.addView(right == null ? new View(this) : right, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        return row;
     }
 
     private LinearLayout subpageTitle(String title, String backLabel, Runnable back) {
-        LinearLayout row = horizontal();
-        row.addView(iconButton(R.drawable.icon_back, backLabel, back),
-                new LinearLayout.LayoutParams(dp(48), dp(48)));
-        LinearLayout.LayoutParams label = new LinearLayout.LayoutParams(0, WRAP, 1);
-        label.setMarginStart(dp(8));
-        row.addView(pageTitle(title), label);
-        return row;
+        return titleBar(title, iconButton(R.drawable.icon_back, backLabel, back), null);
     }
 
     private TextView emptyMessage(String value) {
@@ -1087,42 +1344,18 @@ public final class MainActivity extends Activity {
         row.addView(arrow, space);
     }
 
-    private GridLayout pickerGrid(int columns) {
-        GridLayout grid = newGrid(columns);
-        grid.setPadding(dp(16), dp(8), dp(16), dp(12));
-        return grid;
+    private void setCategoryIcons(Button button, String key, int trailing, int color) {
+        button.setCompoundDrawablesRelativeWithIntrinsicBounds(materialIcons.drawable(key, color, dp(26)), null,
+                tintedIcon(trailing, color), null);
+        button.setCompoundDrawablePadding(dp(12));
     }
 
-    private View pickerTile(String name, int resource, boolean selected, Runnable choose) {
-        LinearLayout tile = vertical();
-        tile.setGravity(Gravity.CENTER);
-        tile.setMinimumHeight(dp(88));
-        tile.setPadding(dp(8), dp(12), dp(8), dp(12));
-        tile.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple),
-                selected ? tile(activeContainer, activeContainer, 16) : tile(surface, border, 16), null));
-        tile.setFocusable(true);
-        tile.setSelected(selected);
-        tile.setContentDescription(name);
-        tile.setAccessibilityDelegate(new View.AccessibilityDelegate() {
-            @Override
-            public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
-                super.onInitializeAccessibilityNodeInfo(host, info);
-                info.setClassName(Button.class.getName());
-            }
-        });
-        tile.setOnClickListener(view -> choose.run());
-        ImageView icon = new ImageView(this);
-        icon.setImageDrawable(tintedIcon(resource, selected ? onActiveContainer : foreground));
-        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        tile.addView(icon, new LinearLayout.LayoutParams(dp(26), dp(26)));
-        TextView label = text(name, 14, selected ? onActiveContainer : foreground, true);
-        label.setGravity(Gravity.CENTER);
-        label.setIncludeFontPadding(false);
-        label.setMaxLines(3);
-        label.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        append(tile, label, 8);
-        return tile;
+    private AlertDialog.Builder alert(String title) {
+        TextView heading = text(title, 20, foreground, true);
+        heading.setGravity(Gravity.CENTER);
+        heading.setPadding(dp(20), dp(20), dp(20), dp(12));
+        if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
+        return new AlertDialog.Builder(this).setCustomTitle(heading);
     }
 
     private LinearLayout dialogContent() {
@@ -1215,8 +1448,19 @@ public final class MainActivity extends Activity {
         private final List<HistoryRow> rows = new ArrayList<>();
         private final boolean addDates;
 
-        EntryRows(List<Entry> entries, boolean addDates) {
-            this.addDates = addDates;
+        EntryRows(List<Entry> entries, YearMonth visibleMonth) {
+            addDates = visibleMonth != null;
+            if (addDates) {
+                int entryIndex = 0;
+                for (int day = visibleMonth.lengthOfMonth(); day > 0; day--) {
+                    LocalDate date = visibleMonth.atDay(day);
+                    rows.add(new HistoryRow(date, null));
+                    while (entryIndex < entries.size() && date.equals(entries.get(entryIndex).date)) {
+                        rows.add(new HistoryRow(date, entries.get(entryIndex++)));
+                    }
+                }
+                return;
+            }
             LocalDate priorDate = null;
             for (Entry entry : entries) {
                 if (!entry.date.equals(priorDate)) {
@@ -1225,6 +1469,13 @@ public final class MainActivity extends Activity {
                 }
                 rows.add(new HistoryRow(entry.date, entry));
             }
+        }
+
+        int positionOf(LocalDate date) {
+            for (int position = 0; position < rows.size(); position++) {
+                if (rows.get(position).date.equals(date)) return position;
+            }
+            return 0;
         }
 
         @Override public int getViewTypeCount() { return 2; }
@@ -1246,7 +1497,10 @@ public final class MainActivity extends Activity {
                     line.addView(text("", 15, secondary, true), new LinearLayout.LayoutParams(0, WRAP, 1));
                     if (addDates) addTrailingIcon(line, R.drawable.icon_add);
                 }
-                ((TextView) line.getChildAt(0)).setText(DAY.format(record.date));
+                boolean today = addDates && record.date.equals(LocalDate.now());
+                TextView label = (TextView) line.getChildAt(0);
+                label.setText(DAY.format(record.date) + (today ? " · 今天" : ""));
+                label.setTextColor(today ? action : secondary);
                 line.setContentDescription(DATE.format(record.date) + (addDates ? "，新增記錄" : ""));
                 return line;
             }
@@ -1299,7 +1553,6 @@ public final class MainActivity extends Activity {
     private final class Editor {
         final Bundle original;
         final long id;
-        final boolean topLevel;
         LocalDate date;
         String category;
         final String account;
@@ -1318,7 +1571,6 @@ public final class MainActivity extends Activity {
         Editor(Bundle values, Bundle original) {
             this.original = original == null ? new Bundle(values) : original;
             id = values.getLong("id");
-            topLevel = values.getBoolean("topLevel");
             date = LocalDate.parse(values.getString("date"));
             category = values.getString("category", "");
             account = values.getString("account", "");
@@ -1331,11 +1583,8 @@ public final class MainActivity extends Activity {
             }
 
             LinearLayout page = page();
-            if (topLevel) {
-                append(page, pageTitle("新增"), 0);
-            } else {
-                append(page, subpageTitle(id == 0 ? "新增記錄" : "編輯記錄", "返回", () -> leaveEditor()), 0);
-            }
+            String backLabel = screen == Screen.ANALYSIS ? "返回分析" : "返回記錄";
+            append(page, subpageTitle(id == 0 ? "新增記錄" : "編輯記錄", backLabel, this::leaveEditor), 0);
 
             ScrollView scroller = new ScrollView(MainActivity.this);
             scroller.setClipToPadding(false);
@@ -1385,6 +1634,14 @@ public final class MainActivity extends Activity {
 
             categoryButton = fieldButton(category.trim().isEmpty() ? "選擇類別" : category.trim());
             setButtonIcons(categoryButton, 0, R.drawable.icon_next);
+            if (!category.trim().isEmpty()) {
+                for (Category candidate : ledger.categories()) {
+                    if (candidate.name.equalsIgnoreCase(category.trim())) {
+                        updateCategoryButton(candidate);
+                        break;
+                    }
+                }
+            }
             categoryButton.setOnClickListener(view -> openCategory());
             label(fields, "類別", categoryButton, 13);
 
@@ -1432,7 +1689,7 @@ public final class MainActivity extends Activity {
             } else {
                 append(page, save, 5);
             }
-            showPage(page, topLevel);
+            showPage(page, false);
             amount.requestFocus();
             scroller.post(() -> { if (amount.hasFocus()) scroller.scrollTo(0, 0); });
             if (quote == null) loadQuote();
@@ -1451,28 +1708,60 @@ public final class MainActivity extends Activity {
                 message("請到設定新增交易類別。");
                 return;
             }
-            GridLayout grid = pickerGrid(3);
-            ScrollView scroller = new ScrollView(MainActivity.this);
-            scroller.addView(grid);
-            AlertDialog dialog = new AlertDialog.Builder(MainActivity.this).setTitle("選擇類別")
-                    .setView(scroller).setNegativeButton("取消", null).create();
-            for (Category choice : choices) {
-                addGridCell(grid, pickerTile(choice.name, Category.ICONS[choice.icon],
-                        choice.name.equalsIgnoreCase(selected), () -> {
-                    category = choice.name;
-                    categoryButton.setText(category);
-                    categoryButton.setError(null);
-                    dialog.dismiss();
-                }));
-            }
+            LinearLayout wrapper = dialogContent();
+            ListView list = new ListView(MainActivity.this);
+            list.setDivider(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            list.setDividerHeight(dp(4));
+            list.setAdapter(new BaseAdapter() {
+                @Override public int getCount() { return choices.size(); }
+                @Override public Category getItem(int index) { return choices.get(index); }
+                @Override public long getItemId(int index) { return index; }
+
+                @Override public View getView(int position, View recycled, ViewGroup parent) {
+                    Button row = recycled instanceof Button ? (Button) recycled : fieldButton("");
+                    Category choice = getItem(position);
+                    boolean checked = choice.name.equalsIgnoreCase(selected);
+                    row.setText(choice.name);
+                    row.setMinimumHeight(dp(56));
+                    row.setFocusable(false);
+                    row.setClickable(false);
+                    row.setSelected(checked);
+                    row.setTextColor(checked ? onActiveContainer : foreground);
+                    row.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple),
+                            tile(checked ? activeContainer : surface, checked ? action : border, 8), null));
+                    setCategoryIcons(row, choice.iconKey, checked ? R.drawable.icon_check : 0,
+                            checked ? onActiveContainer : foreground);
+                    return row;
+                }
+            });
+            wrapper.addView(list, new LinearLayout.LayoutParams(MATCH, Math.min(pickerHeight(), dp(60) * choices.size() - dp(4))));
+            AlertDialog dialog = alert("選擇類別")
+                    .setView(wrapper).setNegativeButton("取消", null).create();
+            list.setOnItemClickListener((parent, view, position, id) -> {
+                category = choices.get(position).name;
+                updateCategoryButton(choices.get(position));
+                categoryButton.setError(null);
+                dialog.dismiss();
+            });
             dialog.show();
+            for (int index = 0; index < choices.size(); index++) {
+                if (choices.get(index).name.equalsIgnoreCase(selected)) {
+                    list.setSelection(index);
+                    break;
+                }
+            }
+        }
+
+        private void updateCategoryButton(Category selected) {
+            categoryButton.setText(selected.name);
+            setCategoryIcons(categoryButton, selected.iconKey, R.drawable.icon_next, foreground);
         }
 
         private void chooseCurrency() {
             List<String> primary = Arrays.asList(Currencies.TWD, "USD", "EUR");
             String[] labels = {Currencies.label(Currencies.TWD), Currencies.label("USD"), Currencies.label("EUR"),
                     primary.contains(currency) ? "其他幣別" : "其他幣別 · " + currency};
-            new AlertDialog.Builder(MainActivity.this).setTitle("選擇幣別")
+            alert("選擇幣別")
                     .setSingleChoiceItems(labels, primary.contains(currency) ? primary.indexOf(currency) : 3,
                             (dialog, index) -> {
                         dialog.dismiss();
@@ -1495,7 +1784,7 @@ public final class MainActivity extends Activity {
             list.setAdapter(adapter);
             list.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
             wrapper.addView(list, new LinearLayout.LayoutParams(MATCH, dp(280)));
-            AlertDialog dialog = new AlertDialog.Builder(MainActivity.this).setTitle("其他幣別")
+            AlertDialog dialog = alert("其他幣別")
                     .setView(wrapper).setNegativeButton("取消", null).create();
             Consumer<String> filter = query -> {
                 String token = query.trim().toLowerCase(Locale.ROOT);
@@ -1696,7 +1985,7 @@ public final class MainActivity extends Activity {
                 transition.run();
                 return;
             }
-            new AlertDialog.Builder(MainActivity.this).setTitle("捨棄未儲存的變更？")
+            alert("捨棄未儲存的變更？")
                     .setNegativeButton("繼續編輯", null)
                     .setPositiveButton("捨棄", (dialog, which) -> {
                         hideKeyboard(note);
@@ -1729,14 +2018,15 @@ public final class MainActivity extends Activity {
             hideKeyboard(amount);
             month = YearMonth.from(date);
             BackupJobs.changed(MainActivity.this);
-            openScreen(nextEntry ? Screen.ADD : screen == Screen.ANALYSIS ? Screen.ANALYSIS : Screen.RECORDS);
+            recordsDate = date;
+            if (nextEntry) showEditor(null, LocalDate.now());
+            else openScreen(screen);
             message(id == 0 ? "已新增記錄。" : "已儲存修改。");
         }
 
         Bundle snapshot() {
             Bundle values = new Bundle();
             values.putLong("id", id);
-            values.putBoolean("topLevel", topLevel);
             values.putString("date", date.toString());
             values.putString("amount", amount.getText().toString());
             values.putString("category", category);

@@ -27,7 +27,7 @@ final class Ledger extends SQLiteOpenHelper {
                     "currency", "fx_rate", "fx_date"};
 
     Ledger(Context context) {
-        super(context, "ledger.db", null, 3);
+        super(context, "ledger.db", null, 4);
     }
 
     @Override
@@ -44,11 +44,17 @@ final class Ledger extends SQLiteOpenHelper {
 
     @Override
     public void onUpgrade(SQLiteDatabase database, int oldVersion, int newVersion) {
-        if (newVersion != 3 || oldVersion < 1 || oldVersion > 2) {
+        if (newVersion != 4 || oldVersion < 1 || oldVersion > 3) {
             throw new IllegalStateException("Unsupported schema version: " + newVersion);
         }
         if (oldVersion == 1) upgradeCurrencies(database);
-        createCategories(database);
+        if (oldVersion < 3) {
+            createCategories(database);
+        } else {
+            database.execSQL("ALTER TABLE categories ADD COLUMN icon_key TEXT");
+            database.execSQL("ALTER TABLE categories ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0");
+            database.execSQL("UPDATE categories SET sort_order = rowid");
+        }
     }
 
     private void upgradeCurrencies(SQLiteDatabase database) {
@@ -77,8 +83,11 @@ final class Ledger extends SQLiteOpenHelper {
 
     private void createCategories(SQLiteDatabase database) {
         database.execSQL("CREATE TABLE categories (name TEXT NOT NULL COLLATE NOCASE PRIMARY KEY, "
-                + "icon INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1)");
-        for (Category category : Category.DEFAULTS) insertCategory(database, category.name, category.icon);
+                + "icon INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1, "
+                + "icon_key TEXT, sort_order INTEGER NOT NULL)");
+        for (Category category : Category.DEFAULTS) {
+            insertCategory(database, category.name, Category.legacyIndex(category.iconKey));
+        }
         try (Cursor cursor = database.rawQuery("SELECT DISTINCT trim(category) FROM entries "
                 + "WHERE trim(category) != ''", null)) {
             while (cursor.moveToNext()) insertCategory(database, cursor.getString(0), 5);
@@ -87,22 +96,27 @@ final class Ledger extends SQLiteOpenHelper {
 
     private static void insertCategory(SQLiteDatabase database, String name, int icon) {
         if (name.trim().isEmpty()) return;
-        ContentValues values = new ContentValues();
-        values.put("name", name.trim());
-        values.put("icon", icon);
-        database.insertWithOnConflict("categories", null, values, SQLiteDatabase.CONFLICT_IGNORE);
+        database.execSQL("INSERT OR IGNORE INTO categories (name, icon, sort_order) "
+                        + "VALUES (?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM categories))",
+                new Object[]{name.trim(), icon});
     }
 
     List<Category> categories() {
         List<Category> categories = new ArrayList<>();
         try (Cursor cursor = getReadableDatabase().rawQuery(
-                "SELECT name, icon FROM categories WHERE active = 1 ORDER BY rowid", null)) {
-            while (cursor.moveToNext()) categories.add(new Category(cursor.getString(0), cursor.getInt(1)));
+                "SELECT name, icon, icon_key FROM categories WHERE active = 1 ORDER BY sort_order, rowid", null)) {
+            while (cursor.moveToNext()) {
+                categories.add(new Category(cursor.getString(0), categoryIconKey(cursor)));
+            }
         }
         return categories;
     }
 
-    void changeCategory(String oldName, String name, int icon) {
+    private static String categoryIconKey(Cursor cursor) {
+        return cursor.isNull(2) ? Category.legacyIcon(cursor.getInt(1)) : cursor.getString(2);
+    }
+
+    void changeCategory(String oldName, String name, String iconKey) {
         SQLiteDatabase database = getWritableDatabase();
         database.beginTransaction();
         try {
@@ -113,14 +127,21 @@ final class Ledger extends SQLiteOpenHelper {
                     if (exists.moveToFirst()) {
                         if (exists.getInt(0) == 1 || renamed) throw new IllegalArgumentException("類別名稱已存在。");
                     } else {
-                        insertCategory(database, name, icon);
+                        insertCategory(database, name, Category.legacyIndex(iconKey));
                     }
                 }
             }
             ContentValues values = new ContentValues();
             values.put("name", name);
-            values.put("icon", icon);
+            values.put("icon", Category.legacyIndex(iconKey));
+            values.put("icon_key", iconKey);
             values.put("active", 1);
+            if (renamed) {
+                try (Cursor original = database.query("categories", new String[]{"sort_order"}, "name = ?",
+                        new String[]{oldName}, null, null, null)) {
+                    if (original.moveToFirst()) values.put("sort_order", original.getLong(0));
+                }
+            }
             String match = renamed || oldName == null ? name : oldName;
             database.update("categories", values, "name = ?", new String[]{match});
             if (oldName != null) {
@@ -130,6 +151,34 @@ final class Ledger extends SQLiteOpenHelper {
                 if (renamed) database.delete("categories", "name = ?", new String[]{oldName});
             }
             database.setTransactionSuccessful();
+        } finally {
+            database.endTransaction();
+        }
+    }
+
+    boolean moveCategory(String source, String destination) {
+        SQLiteDatabase database = getWritableDatabase();
+        database.beginTransaction();
+        try {
+            List<String> names = new ArrayList<>();
+            List<Long> slots = new ArrayList<>();
+            try (Cursor cursor = database.rawQuery(
+                    "SELECT name, sort_order FROM categories WHERE active = 1 ORDER BY sort_order, rowid", null)) {
+                while (cursor.moveToNext()) {
+                    names.add(cursor.getString(0));
+                    slots.add(cursor.getLong(1));
+                }
+            }
+            int from = names.indexOf(source);
+            int to = names.indexOf(destination);
+            if (from < 0 || to < 0 || from == to) return false;
+            names.add(to, names.remove(from));
+            for (int position = Math.min(from, to); position <= Math.max(from, to); position++) {
+                database.execSQL("UPDATE categories SET sort_order = ? WHERE name = ?",
+                        new Object[]{slots.get(position), names.get(position)});
+            }
+            database.setTransactionSuccessful();
+            return true;
         } finally {
             database.endTransaction();
         }
@@ -149,10 +198,12 @@ final class Ledger extends SQLiteOpenHelper {
             PiggyCsv.write(zip, all());
             zip.closeEntry();
             JSONArray categories = new JSONArray();
-            try (Cursor cursor = database.rawQuery("SELECT name, icon, active FROM categories ORDER BY rowid", null)) {
+            try (Cursor cursor = database.rawQuery(
+                    "SELECT name, icon, icon_key, active FROM categories ORDER BY sort_order, rowid", null)) {
                 while (cursor.moveToNext()) {
                     categories.put(new JSONObject().put("name", cursor.getString(0))
-                            .put("icon", cursor.getInt(1)).put("active", cursor.getInt(2) != 0));
+                            .put("icon", cursor.getInt(1)).put("iconKey", categoryIconKey(cursor))
+                            .put("active", cursor.getInt(3) != 0));
                 }
             }
             zip.putNextEntry(new ZipEntry("categories.json"));
