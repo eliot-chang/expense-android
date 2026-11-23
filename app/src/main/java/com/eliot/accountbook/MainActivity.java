@@ -55,6 +55,7 @@ import java.text.DateFormat;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
@@ -108,6 +109,9 @@ public final class MainActivity extends Activity {
     private Screen screen = Screen.RECORDS;
     private YearMonth month = YearMonth.now();
     private String analysisCategory;
+    private boolean monthlyTrend;
+    private YearMonth trendEnd = YearMonth.now();
+    private YearMonth trendStart = trendEnd.minusMonths(12);
     private boolean managingCategories;
     private boolean csvBusy;
     private TextView backupStatus;
@@ -157,6 +161,9 @@ public final class MainActivity extends Activity {
             if (anchor != null) recordsDate = LocalDate.parse(anchor);
             month = YearMonth.parse(state.getString("month", month.toString()));
             analysisCategory = state.getString("analysisCategory");
+            monthlyTrend = state.getBoolean("monthlyTrend");
+            trendStart = YearMonth.parse(state.getString("trendStart", trendStart.toString()));
+            trendEnd = YearMonth.parse(state.getString("trendEnd", trendEnd.toString()));
             managingCategories = state.getBoolean("managingCategories");
         }
         if (state == null) recordsDate = LocalDate.now();
@@ -176,6 +183,9 @@ public final class MainActivity extends Activity {
         if (recordsDate != null) state.putString("recordsDate", recordsDate.toString());
         state.putString("month", month.toString());
         state.putString("analysisCategory", analysisCategory);
+        state.putBoolean("monthlyTrend", monthlyTrend);
+        state.putString("trendStart", trendStart.toString());
+        state.putString("trendEnd", trendEnd.toString());
         state.putBoolean("managingCategories", managingCategories);
         if (editor != null) {
             state.putBundle("editor", editor.snapshot());
@@ -199,6 +209,8 @@ public final class MainActivity extends Activity {
         } else if (screen == Screen.ANALYSIS && analysisCategory != null) {
             analysisCategory = null;
             showAnalysis();
+        } else if (screen == Screen.ANALYSIS && monthlyTrend) {
+            closeMonthlyTrend();
         } else if (screen == Screen.SETTINGS && managingCategories) {
             managingCategories = false;
             showSettings();
@@ -212,7 +224,10 @@ public final class MainActivity extends Activity {
     private void openScreen(Screen next) {
         rememberRecordPosition();
         attemptedMonthQuotes.clear();
-        if (next != Screen.ANALYSIS) analysisCategory = null;
+        if (next != Screen.ANALYSIS) {
+            analysisCategory = null;
+            monthlyTrend = false;
+        }
         if (next != Screen.SETTINGS) managingCategories = false;
         if (next != Screen.SETTINGS) backupStatus = null;
         screen = next;
@@ -295,7 +310,11 @@ public final class MainActivity extends Activity {
     }
 
     private void chooseMonth() {
-        int[] year = {month.getYear()};
+        chooseMonth("選擇月份", month, this::changeMonth);
+    }
+
+    private void chooseMonth(String title, YearMonth initial, Consumer<YearMonth> choose) {
+        int[] year = {initial.getYear()};
         LinearLayout wrapper = dialogContent();
         LinearLayout heading = horizontal();
         TextView value = text(year[0] + " 年", 20, foreground, true);
@@ -310,14 +329,14 @@ public final class MainActivity extends Activity {
         append(wrapper, heading, 0);
         GridLayout grid = newGrid(3);
         append(wrapper, grid, 8);
-        AlertDialog dialog = alert("選擇月份").setView(wrapper)
+        AlertDialog dialog = alert(title).setView(wrapper)
                 .setNegativeButton("取消", null).create();
         for (int number = 1; number <= 12; number++) {
             int selectedMonth = number;
             Button cell = button(number + " 月", false);
             cell.setOnClickListener(view -> {
-                changeMonth(YearMonth.of(year[0], selectedMonth));
                 dialog.dismiss();
+                choose.accept(YearMonth.of(year[0], selectedMonth));
             });
             addGridCell(grid, cell);
         }
@@ -329,8 +348,15 @@ public final class MainActivity extends Activity {
             showCategoryDetails();
             return;
         }
+        if (monthlyTrend) {
+            showMonthlyTrend();
+            return;
+        }
         LinearLayout page = page();
-        append(page, pageTitle("分析"), 0);
+        append(page, titleBar("分析", null, iconButton(R.drawable.nav_analysis, "每月支出趨勢", () -> {
+            monthlyTrend = true;
+            showMonthlyTrend();
+        })), 0);
         append(page, monthControls(), 10);
         LinearLayout report = vertical();
         ScrollView scroller = new ScrollView(this);
@@ -339,21 +365,116 @@ public final class MainActivity extends Activity {
         List<Entry> entries = ledger.inMonth(month);
         MonthlySummary summary = MonthlySummary.spending(entries);
         append(report, spendingTotal(summary), 14);
-        append(report, categoryChart(summary), 12);
+        append(report, categoryChart(summary, "支出類別"), 12);
         append(report, dailyChart(summary), 12);
         showPage(page, true);
         refreshPendingQuotes(entries);
     }
 
+    private void closeMonthlyTrend() {
+        monthlyTrend = false;
+        showAnalysis();
+    }
+
+    private void showMonthlyTrend() {
+        LinearLayout page = page();
+        append(page, subpageTitle("每月支出趨勢", "返回分析", this::closeMonthlyTrend), 0);
+        Button range = fieldButton(trendRangeLabel());
+        range.setContentDescription("選擇查詢區間，" + trendRangeLabel());
+        setButtonIcons(range, 0, R.drawable.icon_expand);
+        range.setOnClickListener(view -> chooseTrendRange());
+        append(page, range, 10);
+
+        ScrollView scroller = new ScrollView(this);
+        LinearLayout report = vertical();
+        scroller.addView(report);
+        page.addView(scroller, new LinearLayout.LayoutParams(MATCH, 0, 1));
+        List<Entry> entries = ledger.inMonths(trendStart, trendEnd);
+        MonthlySummary summary = MonthlySummary.spending(entries);
+        append(report, spendingTotal(summary, "區間總支出"), 14);
+        append(report, monthlyChart(summary), 12);
+        append(report, categoryChart(summary, "區間分類支出"), 12);
+        showPage(page, true);
+        refreshPendingQuotes(entries);
+    }
+
+    private String trendRangeLabel() {
+        return MONTH.format(trendStart) + " 至 " + MONTH.format(trendEnd);
+    }
+
+    private void chooseTrendRange() {
+        LinearLayout wrapper = dialogContent();
+        YearMonth[] range = {trendStart, trendEnd};
+        Button start = fieldButton(MONTH.format(range[0]));
+        Button end = fieldButton(MONTH.format(range[1]));
+        setButtonIcons(start, 0, R.drawable.icon_expand);
+        setButtonIcons(end, 0, R.drawable.icon_expand);
+        label(wrapper, "起始月份", start, 0);
+        label(wrapper, "結束月份", end, 12);
+        start.setOnClickListener(view -> chooseMonth("選擇起始月份", range[0], selected -> {
+            range[0] = selected;
+            start.setText(MONTH.format(selected));
+        }));
+        end.setOnClickListener(view -> chooseMonth("選擇結束月份", range[1], selected -> {
+            range[1] = selected;
+            end.setText(MONTH.format(selected));
+        }));
+        AlertDialog dialog = alert("查詢區間").setView(wrapper)
+                .setNegativeButton("取消", null).setPositiveButton("套用", null).create();
+        dialog.setOnShowListener(shown -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            if (range[1].isBefore(range[0])) {
+                end.setError("結束月份須等於或晚於起始月份。");
+                return;
+            }
+            trendStart = range[0];
+            trendEnd = range[1];
+            attemptedMonthQuotes.clear();
+            dialog.dismiss();
+            showMonthlyTrend();
+        }));
+        dialog.show();
+    }
+
+    private View monthlyChart(MonthlySummary summary) {
+        LinearLayout card = vertical();
+        card.setBackground(tile(surface, surface, 20));
+        card.setPadding(dp(16), dp(14), dp(16), dp(14));
+        append(card, text("金額（NT$）", 12, secondary, false), 0);
+        YearMonth first = trendStart;
+        int count = Math.toIntExact(ChronoUnit.MONTHS.between(first, trendEnd) + 1);
+        double[] values = new double[count];
+        String[] labels = new String[count];
+        for (int index = 0; index < count; index++) {
+            YearMonth selected = first.plusMonths(index);
+            values[index] = summary.months.getOrDefault(selected, BigDecimal.ZERO).doubleValue();
+            labels[index] = selected.getYear() + "/" + selected.getMonthValue();
+        }
+        TextView readout = text("", 14, secondary, false);
+        readout.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        SpendingBars bars = new SpendingBars(this, values, labels, "每月支出柱狀圖，橫軸為月份，縱軸為新台幣金額",
+                secondary, border, action, index -> {
+                    YearMonth selected = first.plusMonths(index);
+                    readout.setText(MONTH.format(selected) + "  ·  NT$ "
+                            + money(summary.months.getOrDefault(selected, BigDecimal.ZERO)));
+                });
+        card.addView(bars, new LinearLayout.LayoutParams(MATCH, dp(216)));
+        TextView axis = text("月份", 12, secondary, false);
+        axis.setGravity(Gravity.END);
+        append(card, axis, 0);
+        append(card, readout, 4);
+        return card;
+    }
+
     private void showCategoryDetails() {
         LinearLayout page = page();
-        append(page, subpageTitle(categoryLabel(analysisCategory), "返回分析", () -> {
+        append(page, subpageTitle(categoryLabel(analysisCategory), monthlyTrend ? "返回每月支出趨勢" : "返回分析", () -> {
             analysisCategory = null;
             showAnalysis();
         }), 0);
-        append(page, text(MONTH.format(month), 16, secondary, false), 4);
+        append(page, text(monthlyTrend ? trendRangeLabel() : MONTH.format(month), 16, secondary, false), 4);
         List<Entry> entries = new ArrayList<>();
-        for (Entry entry : ledger.inMonth(month)) {
+        List<Entry> source = monthlyTrend ? ledger.inMonths(trendStart, trendEnd) : ledger.inMonth(month);
+        for (Entry entry : source) {
             if ("支出".equals(entry.type) && entry.category.trim().equals(analysisCategory)) entries.add(entry);
         }
         append(page, spendingTotal(MonthlySummary.spending(entries), "類別支出"), 10);
@@ -387,13 +508,13 @@ public final class MainActivity extends Activity {
         return card;
     }
 
-    private View categoryChart(MonthlySummary summary) {
+    private View categoryChart(MonthlySummary summary, String title) {
         LinearLayout card = vertical();
         card.setBackground(tile(surface, surface, 20));
         card.setPadding(dp(16), dp(14), dp(16), dp(14));
-        append(card, text("支出類別", 18, foreground, true), 0);
+        append(card, text(title, 18, foreground, true), 0);
         if (summary.categories.isEmpty()) {
-            append(card, text("這個月還沒有可分析的支出", 15, secondary, false), 14);
+            append(card, text("這段期間還沒有可分析的支出", 15, secondary, false), 14);
             return card;
         }
         List<Map.Entry<String, BigDecimal>> categories = new ArrayList<>(summary.categories.entrySet());
@@ -469,14 +590,41 @@ public final class MainActivity extends Activity {
         TextView selected = text("", 14, secondary, false);
         selected.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         append(card, text("金額（NT$）", 12, secondary, false), 10);
-        DailySpendingBars bars = new DailySpendingBars(this, chartMonth, summary.days, secondary, border, action,
-                day -> selected.setText(day + " 日  ·  NT$ "
-                        + money(summary.days.getOrDefault(chartMonth.atDay(day), BigDecimal.ZERO))));
+        double[] values = new double[chartMonth.lengthOfMonth()];
+        String[] labels = new String[values.length];
+        for (int index = 0; index < values.length; index++) {
+            int day = index + 1;
+            values[index] = summary.days.getOrDefault(chartMonth.atDay(day), BigDecimal.ZERO).doubleValue();
+            labels[index] = Integer.toString(day);
+        }
+        SpendingBars bars = new SpendingBars(this, values, labels, "每日支出柱狀圖，橫軸為日期，縱軸為新台幣金額",
+                secondary, border, action, index -> {
+                    int day = index + 1;
+                    selected.setText(day + " 日  ·  NT$ "
+                            + money(summary.days.getOrDefault(chartMonth.atDay(day), BigDecimal.ZERO)));
+                });
         card.addView(bars, new LinearLayout.LayoutParams(MATCH, dp(178)));
         TextView x = text("日期", 12, secondary, false);
         x.setGravity(Gravity.END);
         append(card, x, 0);
         append(card, selected, 4);
+        LocalDate today = LocalDate.now();
+        int days = chartMonth.isAfter(YearMonth.from(today)) ? 0
+                : (chartMonth.equals(YearMonth.from(today)) ? today.getDayOfMonth() : chartMonth.lengthOfMonth());
+        String average = "—";
+        if (days > 0) {
+            LocalDate lastDay = chartMonth.atDay(days);
+            BigDecimal elapsedExpense = BigDecimal.ZERO;
+            for (Map.Entry<LocalDate, BigDecimal> day : summary.days.entrySet()) {
+                if (!day.getKey().isAfter(lastDay)) elapsedExpense = elapsedExpense.add(day.getValue());
+            }
+            average = (summary.converted ? "約 " : "") + "NT$ "
+                    + money(elapsedExpense.divide(BigDecimal.valueOf(days), 2, RoundingMode.HALF_UP));
+        }
+        append(card, text("每日平均支出  " + average, 16, foreground, true), 10);
+        String basis = days == 0 ? "這個月尚未開始" : "按 " + days + " 天計算，含無支出日";
+        if (summary.pending > 0) basis += "，待換算金額未計入";
+        append(card, text(basis, 13, secondary, false), 4);
         return card;
     }
 

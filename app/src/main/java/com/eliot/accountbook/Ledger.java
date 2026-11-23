@@ -223,8 +223,12 @@ final class Ledger extends SQLiteOpenHelper {
     }
 
     List<Entry> inMonth(YearMonth month) {
+        return inMonths(month, month);
+    }
+
+    List<Entry> inMonths(YearMonth first, YearMonth last) {
         return entries("date >= ? AND date < ?", new String[]{
-                month.atDay(1).toString(), month.plusMonths(1).atDay(1).toString()});
+                first.atDay(1).toString(), last.plusMonths(1).atDay(1).toString()});
     }
 
     private List<Entry> entries(String selection, String[] arguments) {

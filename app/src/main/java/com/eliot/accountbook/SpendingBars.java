@@ -6,16 +6,13 @@ import android.graphics.Paint;
 import android.view.MotionEvent;
 import android.view.View;
 
-import java.math.BigDecimal;
 import java.text.NumberFormat;
-import java.time.LocalDate;
-import java.time.YearMonth;
 import java.util.Locale;
-import java.util.Map;
 import java.util.function.IntConsumer;
 
-final class DailySpendingBars extends View {
+final class SpendingBars extends View {
     private final double[] values;
+    private final String[] labels;
     private final double low;
     private final double high;
     private final double step;
@@ -30,10 +27,11 @@ final class DailySpendingBars extends View {
     private float column;
     private int selected = -1;
 
-    DailySpendingBars(Context context, YearMonth month, Map<LocalDate, BigDecimal> days,
-                      int ink, int grid, int bar, IntConsumer selection) {
+    SpendingBars(Context context, double[] values, String[] labels, String description,
+                 int ink, int grid, int bar, IntConsumer selection) {
         super(context);
-        this.values = new double[month.lengthOfMonth()];
+        this.values = values;
+        this.labels = labels;
         this.ink = ink;
         this.grid = grid;
         this.bar = bar;
@@ -42,7 +40,6 @@ final class DailySpendingBars extends View {
         double minimum = 0;
         double maximum = 0;
         for (int i = 0; i < values.length; i++) {
-            values[i] = days.getOrDefault(month.atDay(i + 1), BigDecimal.ZERO).doubleValue();
             minimum = Math.min(minimum, values[i]);
             maximum = Math.max(maximum, values[i]);
         }
@@ -50,7 +47,7 @@ final class DailySpendingBars extends View {
         low = Math.floor(minimum / step) * step;
         high = Math.max(low + step, Math.ceil(maximum / step) * step);
         numbers.setMaximumFractionDigits(2);
-        setContentDescription("每日支出柱狀圖，橫軸為日期，縱軸為新台幣金額");
+        setContentDescription(description);
         setClickable(true);
         setFocusable(true);
     }
@@ -78,6 +75,9 @@ final class DailySpendingBars extends View {
             paint.setTextAlign(Paint.Align.RIGHT);
             canvas.drawText(numbers.format(tick), left - 5 * density, y + 4 * density, paint);
         }
+        float maxLabelWidth = 0;
+        for (String label : labels) maxLabelWidth = Math.max(maxLabelWidth, paint.measureText(label));
+        int labelStep = Math.max(1, (int) Math.ceil((maxLabelWidth + 8 * density) / Math.max(1, column)));
         for (int i = 0; i < values.length; i++) {
             float x = left + (i + .5f) * column;
             float y = y(values[i], top, bottom);
@@ -86,11 +86,13 @@ final class DailySpendingBars extends View {
             paint.setAlpha(selected < 0 || selected == i ? 255 : 95);
             canvas.drawRect(x - column * .34f, Math.min(y, zero), x + column * .34f, Math.max(y, zero), paint);
             paint.setAlpha(255);
-            int day = i + 1;
-            if (day == 1 || (day % 5 == 0 && day < values.length - 2) || day == values.length) {
+            int last = values.length - 1;
+            if (i == 0 || i == last || (i % labelStep == 0 && last - i >= labelStep)) {
                 paint.setColor(ink);
                 paint.setTextAlign(Paint.Align.CENTER);
-                canvas.drawText(Integer.toString(day), x, bottom + 17 * density, paint);
+                float half = paint.measureText(labels[i]) / 2;
+                float labelX = Math.max(left + half, Math.min(right - half, x));
+                canvas.drawText(labels[i], labelX, bottom + 17 * density, paint);
             }
         }
     }
@@ -114,7 +116,7 @@ final class DailySpendingBars extends View {
     public boolean performClick() {
         super.performClick();
         if (selected < 0) selected = 0;
-        selection.accept(selected + 1);
+        selection.accept(selected);
         return true;
     }
 }
