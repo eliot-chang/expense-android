@@ -14,6 +14,7 @@ final class SpendingPie extends View {
     private final List<Float> sweeps;
     private final List<Integer> colors;
     private final IntConsumer onSlice;
+    private final int dividerColor;
     private int selected;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF bounds = new RectF();
@@ -23,6 +24,8 @@ final class SpendingPie extends View {
         this.sweeps = sweeps;
         this.colors = colors;
         this.onSlice = onSlice;
+        dividerColor = context.getColor(R.color.spending_pie_divider);
+        paint.setStrokeWidth(getResources().getDisplayMetrics().density);
         setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         setClickable(true);
     }
@@ -65,6 +68,16 @@ final class SpendingPie extends View {
             paint.setColor(colors.get(i));
             float sweep = sweeps.get(i);
             canvas.drawArc(bounds, start, sweep, true, paint);
+            start += sweep;
+        }
+        if (sweeps.size() < 2) return;
+
+        paint.setColor(dividerColor);
+        start = -90f;
+        for (float sweep : sweeps) {
+            double angle = Math.toRadians(start);
+            canvas.drawLine(x, y, x + radius * (float) Math.cos(angle),
+                    y + radius * (float) Math.sin(angle), paint);
             start += sweep;
         }
     }

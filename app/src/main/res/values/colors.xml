@@ -10,4 +10,5 @@
     <color name="app_navigation_surface">#201F22</color>
     <color name="app_selected_surface">#4D3C2C</color>
     <color name="app_on_selected">#FFE3AE</color>
+    <color name="spending_pie_divider">#F5EADB</color>
 </resources>
