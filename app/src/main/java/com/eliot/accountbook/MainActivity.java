@@ -1918,7 +1918,7 @@ public final class MainActivity extends Activity {
                     } else {
                         Button keyView = button(key, "完成".equals(key));
                         keyView.setTextSize("完成".equals(key) || "AC".equals(key) ? 19 : 28);
-                        keyView.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+                        keyView.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
                         keyView.setIncludeFontPadding(false);
                         keyView.setPadding(dp(3), dp(6), dp(3), dp(6));
                         keyView.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple),
