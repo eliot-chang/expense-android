@@ -79,8 +79,8 @@ public final class MainActivity extends Activity {
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("uuuu 年 M 月", ZH);
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("M 月 d 日  E", ZH);
     private static final int[] CATEGORY_COLORS = {
-            0xff4285ff, 0xfff97316, 0xff13a355, 0xffad3bce, 0xffed2d70, 0xff14b8c6,
-            0xffffd12e, 0xffe45560, 0xff8f7bee, 0xff83bd19, 0xffe697ba, 0xffc18b65
+            0xffe9c688, 0xff4ab8ae, 0xff7898d2, 0xffd98372, 0xffa1c9af,
+            0xffaa8fc6, 0xffd6ad88, 0xff69aab5, 0xffe3aec4, 0xff8b9c72
     };
     private static final String DEFAULT_ACCOUNT = "台幣";
 
