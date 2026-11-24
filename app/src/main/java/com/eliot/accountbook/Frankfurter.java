@@ -17,6 +17,7 @@ final class Frankfurter {
         String code = Currencies.code(currency);
         URL endpoint = new URL("https://api.frankfurter.dev/v2/rate/" + code + "/TWD?date=" + day);
         HttpURLConnection connection = (HttpURLConnection) endpoint.openConnection();
+        connection.setInstanceFollowRedirects(false);
         connection.setConnectTimeout(7000);
         connection.setReadTimeout(7000);
         connection.setRequestProperty("Accept", "application/json");

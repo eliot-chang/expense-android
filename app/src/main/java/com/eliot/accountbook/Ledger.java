@@ -6,20 +6,16 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 
-import org.json.JSONArray;
-import org.json.JSONException;
-import org.json.JSONObject;
-
 import java.io.IOException;
 import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
+import java.util.Locale;
+import java.util.Map;
 
 final class Ledger extends SQLiteOpenHelper {
     private static final String[] FIELDS =
@@ -101,6 +97,24 @@ final class Ledger extends SQLiteOpenHelper {
                 new Object[]{name.trim(), icon});
     }
 
+    private static void ensureActiveCategory(SQLiteDatabase database, String name, int icon) {
+        String trimmed = name == null ? "" : name.trim();
+        if (trimmed.isEmpty()) return;
+        try (Cursor exists = database.query("categories", new String[]{"active"}, "name = ?",
+                new String[]{trimmed}, null, null, null)) {
+            if (exists.moveToFirst()) {
+                if (exists.getInt(0) == 0) {
+                    database.execSQL("UPDATE categories SET active = 1, "
+                                    + "sort_order = (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM categories) "
+                                    + "WHERE name = ?",
+                            new Object[]{trimmed});
+                }
+                return;
+            }
+        }
+        insertCategory(database, trimmed, icon);
+    }
+
     List<Category> categories() {
         List<Category> categories = new ArrayList<>();
         try (Cursor cursor = getReadableDatabase().rawQuery(
@@ -112,6 +126,20 @@ final class Ledger extends SQLiteOpenHelper {
         return categories;
     }
 
+    Map<String, String> categoryIconMap() {
+        Map<String, String> icons = new LinkedHashMap<>();
+        try (Cursor cursor = getReadableDatabase().rawQuery(
+                "SELECT name, icon, icon_key FROM categories ORDER BY active DESC, sort_order, rowid", null)) {
+            while (cursor.moveToNext()) {
+                String normalized = cursor.getString(0).trim().toLowerCase(Locale.ROOT);
+                if (!icons.containsKey(normalized)) {
+                    icons.put(normalized, categoryIconKey(cursor));
+                }
+            }
+        }
+        return icons;
+    }
+
     private static String categoryIconKey(Cursor cursor) {
         return cursor.isNull(2) ? Category.legacyIcon(cursor.getInt(1)) : cursor.getString(2);
     }
@@ -121,11 +149,21 @@ final class Ledger extends SQLiteOpenHelper {
         database.beginTransaction();
         try {
             boolean renamed = oldName != null && !oldName.equalsIgnoreCase(name);
+            boolean reactivatedNew = false;
             if (oldName == null || renamed) {
                 try (Cursor exists = database.query("categories", new String[]{"active"}, "name = ?",
                         new String[]{name}, null, null, null)) {
                     if (exists.moveToFirst()) {
-                        if (exists.getInt(0) == 1 || renamed) throw new IllegalArgumentException("類別名稱已存在。");
+                        if (exists.getInt(0) == 1) {
+                            throw new IllegalArgumentException("類別名稱已存在。");
+                        }
+                        if (renamed) {
+                            // Remove previously soft-deleted ghost row so rename can claim the name cleanly.
+                            database.delete("categories", "name = ?", new String[]{name});
+                            insertCategory(database, name, Category.legacyIndex(iconKey));
+                        } else {
+                            reactivatedNew = true;
+                        }
                     } else {
                         insertCategory(database, name, Category.legacyIndex(iconKey));
                     }
@@ -141,6 +179,8 @@ final class Ledger extends SQLiteOpenHelper {
                         new String[]{oldName}, null, null, null)) {
                     if (original.moveToFirst()) values.put("sort_order", original.getLong(0));
                 }
+            } else if (reactivatedNew) {
+                values.put("sort_order", nextSortOrder(database));
             }
             String match = renamed || oldName == null ? name : oldName;
             database.update("categories", values, "name = ?", new String[]{match});
@@ -153,6 +193,12 @@ final class Ledger extends SQLiteOpenHelper {
             database.setTransactionSuccessful();
         } finally {
             database.endTransaction();
+        }
+    }
+
+    private static long nextSortOrder(SQLiteDatabase database) {
+        try (Cursor cursor = database.rawQuery("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM categories", null)) {
+            return cursor.moveToFirst() ? cursor.getLong(0) : 1;
         }
     }
 
@@ -193,29 +239,113 @@ final class Ledger extends SQLiteOpenHelper {
     void writeBackup(OutputStream destination) throws IOException {
         SQLiteDatabase database = getWritableDatabase();
         database.beginTransactionNonExclusive();
-        try (ZipOutputStream zip = new ZipOutputStream(destination)) {
-            zip.putNextEntry(new ZipEntry("ledger.csv"));
-            PiggyCsv.write(zip, all());
-            zip.closeEntry();
-            JSONArray categories = new JSONArray();
+        try {
+            List<Entry> entries = all();
+            List<BackupArchive.SavedCategory> saved = new ArrayList<>();
             try (Cursor cursor = database.rawQuery(
                     "SELECT name, icon, icon_key, active FROM categories ORDER BY sort_order, rowid", null)) {
                 while (cursor.moveToNext()) {
-                    categories.put(new JSONObject().put("name", cursor.getString(0))
-                            .put("icon", cursor.getInt(1)).put("iconKey", categoryIconKey(cursor))
-                            .put("active", cursor.getInt(3) != 0));
+                    saved.add(new BackupArchive.SavedCategory(
+                            cursor.getString(0), cursor.getInt(1), categoryIconKey(cursor), cursor.getInt(3) != 0));
                 }
             }
-            zip.putNextEntry(new ZipEntry("categories.json"));
-            zip.write(categories.toString().getBytes(StandardCharsets.UTF_8));
-            zip.closeEntry();
-            zip.finish();
+            BackupArchive.write(destination, entries, saved);
             database.setTransactionSuccessful();
-        } catch (JSONException invalid) {
-            throw new IOException("無法建立類別備份", invalid);
         } finally {
             database.endTransaction();
         }
+    }
+
+    int restoreBackup(BackupArchive.Snapshot snapshot, boolean replaceExisting) {
+        SQLiteDatabase database = getWritableDatabase();
+        database.beginTransaction();
+        try {
+            if (replaceExisting) {
+                database.delete("entries", null, null);
+                database.delete("imports", null, null);
+                database.delete("categories", null, null);
+                if (snapshot.categories.isEmpty()) {
+                    for (Category category : Category.DEFAULTS) {
+                        insertCategory(database, category.name, Category.legacyIndex(category.iconKey));
+                    }
+                } else {
+                    long order = 1;
+                    for (BackupArchive.SavedCategory category : snapshot.categories) {
+                        ContentValues values = new ContentValues();
+                        values.put("name", category.name);
+                        values.put("icon", category.legacyIcon);
+                        values.put("icon_key", category.iconKey);
+                        values.put("active", category.active ? 1 : 0);
+                        values.put("sort_order", order++);
+                        database.insertWithOnConflict("categories", null, values, SQLiteDatabase.CONFLICT_REPLACE);
+                    }
+                }
+                if (!snapshot.ledger.entries.isEmpty()) {
+                    ContentValues source = new ContentValues();
+                    source.put("fingerprint", snapshot.ledger.fingerprint);
+                    database.insertWithOnConflict("imports", null, source, SQLiteDatabase.CONFLICT_IGNORE);
+                }
+                for (Entry entry : snapshot.ledger.entries) {
+                    cacheEntryQuote(database, entry);
+                    database.insertOrThrow("entries", null, values(entry, cachedOrSavedQuote(entry)));
+                    if (snapshot.categories.isEmpty()) {
+                        ensureActiveCategory(database, entry.category, 5);
+                    }
+                }
+                database.setTransactionSuccessful();
+                return snapshot.ledger.entries.size();
+            }
+
+            // Merge mode: update/insert categories from backup and import unseen entries batch.
+            for (BackupArchive.SavedCategory category : snapshot.categories) {
+                try (Cursor exists = database.query("categories", new String[]{"active"}, "name = ?",
+                        new String[]{category.name}, null, null, null)) {
+                    if (exists.moveToFirst()) {
+                        ContentValues values = new ContentValues();
+                        values.put("icon", category.legacyIcon);
+                        values.put("icon_key", category.iconKey);
+                        if (category.active) values.put("active", 1);
+                        database.update("categories", values, "name = ?", new String[]{category.name});
+                    } else {
+                        ContentValues values = new ContentValues();
+                        values.put("name", category.name);
+                        values.put("icon", category.legacyIcon);
+                        values.put("icon_key", category.iconKey);
+                        values.put("active", category.active ? 1 : 0);
+                        values.put("sort_order", nextSortOrder(database));
+                        database.insertOrThrow("categories", null, values);
+                    }
+                }
+            }
+            if (snapshot.ledger.entries.isEmpty()) {
+                database.setTransactionSuccessful();
+                return 0;
+            }
+            ContentValues source = new ContentValues();
+            source.put("fingerprint", snapshot.ledger.fingerprint);
+            long id = database.insertWithOnConflict("imports", null, source, SQLiteDatabase.CONFLICT_IGNORE);
+            if (id == -1) {
+                database.setTransactionSuccessful();
+                return 0;
+            }
+            for (Entry entry : snapshot.ledger.entries) {
+                cacheEntryQuote(database, entry);
+                database.insertOrThrow("entries", null, values(entry, cachedOrSavedQuote(entry)));
+                ensureActiveCategory(database, entry.category, 5);
+            }
+            database.setTransactionSuccessful();
+            return snapshot.ledger.entries.size();
+        } finally {
+            database.endTransaction();
+        }
+    }
+
+    private static void cacheEntryQuote(SQLiteDatabase database, Entry entry) {
+        if (entry.quote == null || Currencies.TWD.equals(entry.currency)) return;
+        ContentValues cache = quoteValues(entry.quote);
+        cache.put("currency", entry.currency);
+        cache.put("transaction_date", entry.date.toString());
+        database.insertWithOnConflict("rates", null, cache, SQLiteDatabase.CONFLICT_IGNORE);
     }
 
     List<Entry> all() {
@@ -289,6 +419,19 @@ final class Ledger extends SQLiteOpenHelper {
         }
     }
 
+    boolean deleteEntry(long id) {
+        if (id <= 0) return false;
+        SQLiteDatabase database = getWritableDatabase();
+        database.beginTransaction();
+        try {
+            int removed = database.delete("entries", "_id = ?", new String[]{Long.toString(id)});
+            database.setTransactionSuccessful();
+            return removed == 1;
+        } finally {
+            database.endTransaction();
+        }
+    }
+
     int addImport(PiggyCsv.Batch batch) {
         SQLiteDatabase database = getWritableDatabase();
         database.beginTransaction();
@@ -301,8 +444,9 @@ final class Ledger extends SQLiteOpenHelper {
                 return 0;
             }
             for (Entry entry : batch.entries) {
+                cacheEntryQuote(database, entry);
                 database.insertOrThrow("entries", null, values(entry, cachedOrSavedQuote(entry)));
-                insertCategory(database, entry.category, 5);
+                ensureActiveCategory(database, entry.category, 5);
             }
             database.setTransactionSuccessful();
             return batch.entries.size();

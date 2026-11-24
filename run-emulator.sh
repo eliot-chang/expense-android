@@ -42,7 +42,7 @@ bash "$project/build-apk.sh"
 launcher="$("${adb[@]}" shell cmd package resolve-activity --brief -a android.intent.action.MAIN \
     -c android.intent.category.LAUNCHER com.eliot.accountbook | tr -d '\r' | tail -n 1)"
 if [[ "$launcher" != com.eliot.accountbook/* ]]; then
-    echo "無法找出我的記帳的啟動項目。" >&2
+    echo "無法找出 AccountBook 的啟動項目。" >&2
     exit 1
 fi
 "${adb[@]}" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$launcher"

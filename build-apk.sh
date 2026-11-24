@@ -27,7 +27,7 @@ cp "$project/licenses/material-design-icons.txt" "$staging/assets/"
 "$build_tools/aapt2" link -I "$android_jar" \
     --manifest "$project/app/src/main/AndroidManifest.xml" \
     -A "$staging/assets" \
-    --java "$staging/generated" --version-code 13 --version-name 0.6.7 \
+    --java "$staging/generated" --version-code 14 --version-name 0.7.0 \
     -o "$staging/unsigned.apk" "$staging/resources.zip"
 
 "${java_bin}javac" --release 8 -classpath "$android_jar" \

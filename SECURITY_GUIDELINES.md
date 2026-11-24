@@ -46,3 +46,15 @@
 ## 0.6.7 啟動入口調整
 
 外觀可切換兩個公開的 Launcher 入口別名。實際 MainActivity 設為不公開，別名都使用同一個 Activity，該 Activity 只初始化介面且不讀取入口 Intent 的資料。配色偏好儲存在 App 私有設定。
+
+## 0.7.0 檢查紀錄（2026-11-24）
+
+範圍為 Android 0.7.0（versionCode 14）原始碼、自動化單元測試（`run-tests.sh`）與獨立模擬器 `Pixel_10` 合成帳本實測。
+
+| 項目 | 結果與證據 |
+| --- | --- |
+| CSV 匯入上限 | `PiggyCsv.read` 加入串流位元組（10 MB）、筆數（50,000 筆）、單欄長度（4,096 字元）與單列欄位數（32 欄）上限；超限即中止並拋錯，不破壞既有帳本。 |
+| 試算表公式防呆 | 資料管理區分「匯出原樣 CSV」（保留原始內容供重匯）與「匯出試算表安全版 CSV」（附 UTF-8 BOM 並對 `= + - @ \t \r` 開頭文字補上 `'` 前綴）。 |
+| 完整 ZIP 備份還原 | 新增 `BackupArchive.java`，驗證 ZIP 檔名拒絕路徑穿越（ZIP Slip），強制總解壓上限（15 MB）、單檔上限（10 MB）、項目上限（16 個）與類別數上限（500 個）；還原以 SQLite 交易執行，支援「合併匯入」與二次確認之「覆蓋還原」。 |
+| 網路與連線 | `Frankfurter.java` 補上 `setInstanceFollowRedirects(false)`，與 Dropbox 連線政策一致。 |
+| 自動化驗證 | 新增 `run-tests.sh` 與 `tests/AccountBookTests.java`，7 項單元測試涵蓋算式、CSV 往返、匯入上限、公式跳脫、ZIP 往返與 ZIP Slip 防護、匯率解析與月彙總，全數通過。 |
