@@ -58,3 +58,10 @@
 | 完整 ZIP 備份還原 | 新增 `BackupArchive.java`，驗證 ZIP 檔名拒絕路徑穿越（ZIP Slip），強制總解壓上限（15 MB）、單檔上限（10 MB）、項目上限（16 個）與類別數上限（500 個）；還原以 SQLite 交易執行，支援「合併匯入」與二次確認之「覆蓋還原」。 |
 | 網路與連線 | `Frankfurter.java` 補上 `setInstanceFollowRedirects(false)`，與 Dropbox 連線政策一致。 |
 | 自動化驗證 | 新增 `run-tests.sh` 與 `tests/AccountBookTests.java`，7 項單元測試涵蓋算式、CSV 往返、匯入上限、公式跳脫、ZIP 往返與 ZIP Slip 防護、匯率解析與月彙總，全數通過。 |
+
+## 0.7.1 一鍵 Dropbox OAuth 回呼檢核（2026-11-25）
+
+- App Key 由未進版控的本機 `local.properties`（`dropbox.app.key`）於建置期由 `build-apk.sh` 動態產生暫存資源注入，不會寫入 Git 或原始碼目錄。
+- 新增單一用途 `DropboxCallbackActivity` 承接 `com.eliot.accountbook://dropbox-auth` 回呼；`MainActivity` 維持 `exported="false"`。
+- 授權流程採 OAuth 2.0 PKCE（`S256`）搭配隨機 24-byte `state` 防 CSRF、常數時間比對（`MessageDigest.isEqual`）、10 分鐘逾時與單次消耗（回呼讀取後立即清除暫存 `code_verifier` 與 `state`）。
+- 補上 `DropboxBackup.decrypt` 密文長度檢查（防損毀密文越界）。

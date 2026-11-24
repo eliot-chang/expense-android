@@ -16,6 +16,15 @@ if [[ ! -f "$android_jar" || ! -x "$build_tools/aapt2" ]]; then
     exit 1
 fi
 
+dropbox_app_key="${ACCOUNTBOOK_DROPBOX_APP_KEY:-}"
+if [[ -z "$dropbox_app_key" && -f "$project/local.properties" ]]; then
+    dropbox_app_key="$(awk -F= '/^[[:space:]]*dropbox\.app\.key[[:space:]]*=/{val=$2; gsub(/^[[:space:]]+|[[:space:]]+$/, "", val); print val; exit}' "$project/local.properties")"
+fi
+if [[ -n "$dropbox_app_key" && ! "$dropbox_app_key" =~ ^[A-Za-z0-9_-]{8,80}$ ]]; then
+    echo "local.properties 中的 dropbox.app.key 格式不正確。" >&2
+    exit 1
+fi
+
 mkdir -p "$project/build"
 staging="$(mktemp -d "$project/build/staging.XXXXXX")"
 trap 'rm -rf "$staging"' EXIT
@@ -24,11 +33,19 @@ cp -R "$project/app/src/main/assets/." "$staging/assets/"
 cp "$project/licenses/material-design-icons.txt" "$staging/assets/"
 
 "$build_tools/aapt2" compile --dir "$project/app/src/main/res" -o "$staging/resources.zip"
+mkdir -p "$staging/local-res/values"
+cat > "$staging/local-res/values/dropbox.xml" << EOF
+<resources>
+    <string name="dropbox_app_key" translatable="false">$dropbox_app_key</string>
+</resources>
+EOF
+"$build_tools/aapt2" compile --dir "$staging/local-res" -o "$staging/local-resources.zip"
+
 "$build_tools/aapt2" link -I "$android_jar" \
     --manifest "$project/app/src/main/AndroidManifest.xml" \
     -A "$staging/assets" \
-    --java "$staging/generated" --version-code 14 --version-name 0.7.0 \
-    -o "$staging/unsigned.apk" "$staging/resources.zip"
+    --java "$staging/generated" --version-code 15 --version-name 0.7.1 \
+    -o "$staging/unsigned.apk" "$staging/resources.zip" "$staging/local-resources.zip"
 
 "${java_bin}javac" --release 8 -classpath "$android_jar" \
     -encoding UTF-8 -d "$staging/classes" "$staging/generated/com/eliot/accountbook/R.java" \

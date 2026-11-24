@@ -136,9 +136,20 @@ public final class MainActivity extends Activity {
     private Appearance.Palette palette;
     private boolean csvBusy;
     private TextView backupStatus;
-    private final SharedPreferences.OnSharedPreferenceChangeListener backupListener = (prefs, key) -> {
+    private boolean backupConnectedView;
+    private boolean backupLinkingView;
+    private final SharedPreferences.OnSharedPreferenceChangeListener backupListener = (prefs, key) -> runOnUiThread(() -> {
+        if (isDestroyed() || isFinishing() || editor != null) return;
+        if (screen == Screen.SETTINGS && settingsPage == SettingsPage.BACKUP) {
+            boolean connectedNow = DropboxBackup.connected(this);
+            boolean linkingNow = DropboxBackup.isLinking(this);
+            if (connectedNow != backupConnectedView || linkingNow != backupLinkingView) {
+                showBackupSettings();
+                return;
+            }
+        }
         if (backupStatus != null) updateBackupStatus();
-    };
+    });
     private final ExecutorService fxExecutor = Executors.newFixedThreadPool(3);
     private final Map<String, List<Consumer<FxQuote>>> fxRequests = new LinkedHashMap<>();
     private final Set<String> attemptedMonthQuotes = new LinkedHashSet<>();
@@ -208,12 +219,25 @@ public final class MainActivity extends Activity {
             if (Appearance.takeAppearanceReturn(this)) {
                 screen = Screen.SETTINGS;
                 settingsPage = SettingsPage.APPEARANCE;
+            } else if (DropboxBackup.takeBackupReturn(this)) {
+                screen = Screen.SETTINGS;
+                settingsPage = SettingsPage.BACKUP;
             }
         }
         if (savedEditor == null) {
             renderScreen();
         } else {
             editor = new Editor(savedEditor, state.getBundle("original"));
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (editor == null && DropboxBackup.takeBackupReturn(this)) {
+            screen = Screen.SETTINGS;
+            settingsPage = SettingsPage.BACKUP;
+            showSettings();
         }
     }
 
@@ -1086,6 +1110,8 @@ public final class MainActivity extends Activity {
     }
 
     private void addBackupSettings(LinearLayout settings) {
+        backupConnectedView = DropboxBackup.connected(this);
+        backupLinkingView = DropboxBackup.isLinking(this);
         LinearLayout statusCard = cardContainer(18);
         backupStatus = text("", 14, foreground, false);
         backupStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -1094,7 +1120,12 @@ public final class MainActivity extends Activity {
         append(settings, statusCard, 8);
         updateBackupStatus();
 
-        if (DropboxBackup.connected(this)) {
+        if (backupLinkingView) {
+            Button pending = button("正在完成 Dropbox 授權...", true);
+            pending.setEnabled(false);
+            pending.setAlpha(0.7f);
+            append(settings, pending, 14);
+        } else if (backupConnectedView) {
             LinearLayout controlsCard = cardContainer(18);
             Switch automatic = new Switch(this);
             automatic.setText("Dropbox 自動備份");
@@ -1122,9 +1153,21 @@ public final class MainActivity extends Activity {
                     }).show());
             append(settings, disconnect, 10);
         } else {
-            Button connect = button("連結 Dropbox", true);
-            connect.setOnClickListener(view -> startDropboxLink());
-            append(settings, connect, 14);
+            String configuredKey = DropboxBackup.configuredAppKey(this);
+            if (!configuredKey.isEmpty()) {
+                Button connect = button("一鍵連結 Dropbox", true);
+                connect.setOnClickListener(view -> startOneTapDropboxLink(configuredKey));
+                append(settings, connect, 14);
+                append(settings, text("點擊後將開啟 Dropbox 授權頁，按下「允許」即會自動返回並開始備份。",
+                        12, secondary, false), 8);
+                Button manual = button("使用其他 App Key 手動連結", false);
+                manual.setOnClickListener(view -> startDropboxLink());
+                append(settings, manual, 12);
+            } else {
+                Button connect = button("連結 Dropbox", true);
+                connect.setOnClickListener(view -> startDropboxLink());
+                append(settings, connect, 14);
+            }
         }
 
         append(settings, sectionHeader("本機備份檔"), 20);
@@ -1139,11 +1182,21 @@ public final class MainActivity extends Activity {
     private void updateBackupStatus() {
         SharedPreferences prefs = DropboxBackup.preferences(this);
         long success = prefs.getLong("lastSuccess", 0);
-        String status = DropboxBackup.connected(this) ? "Dropbox 已連結" : "尚未連結雲端帳戶";
+        String status = DropboxBackup.isLinking(this) ? "正在完成 Dropbox 授權..."
+                : DropboxBackup.connected(this) ? "Dropbox 已連結" : "尚未連結雲端帳戶";
         if (success != 0) status += "\n上次備份 " + DateFormat.getDateTimeInstance().format(new Date(success));
         String error = prefs.getString("lastError", "");
         if (!error.isEmpty()) status += "\n" + error;
         backupStatus.setText(status);
+    }
+
+    private void startOneTapDropboxLink(String appKey) {
+        try {
+            DropboxBackup.Flow flow = DropboxBackup.startOneTap(this, appKey);
+            startActivity(new Intent(Intent.ACTION_VIEW, flow.authorization));
+        } catch (Exception unavailable) {
+            message("無法開啟 Dropbox 授權頁，請確認裝置有可用瀏覽器。");
+        }
     }
 
     private void startDropboxLink() {
