@@ -6,6 +6,8 @@ import android.app.DatePickerDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.content.res.TypedArray;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -18,6 +20,7 @@ import android.text.InputFilter;
 import android.text.InputType;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.view.ContextThemeWrapper;
 import android.view.DragEvent;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -75,6 +78,10 @@ public final class MainActivity extends Activity {
     private static final int CREATE_BACKUP = 12;
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
+    private static final int PAGE_INSET = 20;
+    private static final int PAGE_VERTICAL_INSET = 16;
+    private static final int SECTION_GAP = 16;
+    private static final int ROW_GAP = 12;
     private static final Locale ZH = Locale.TAIWAN;
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("uuuu/MM/dd（E）", ZH);
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("uuuu 年 M 月", ZH);
@@ -112,7 +119,10 @@ public final class MainActivity extends Activity {
     private boolean monthlyTrend;
     private YearMonth trendEnd = YearMonth.now();
     private YearMonth trendStart = trendEnd.minusMonths(12);
-    private boolean managingCategories;
+    private enum SettingsPage { ROOT, CATEGORIES, DATA, BACKUP, APPEARANCE }
+
+    private SettingsPage settingsPage = SettingsPage.ROOT;
+    private Appearance.Palette palette;
     private boolean csvBusy;
     private TextView backupStatus;
     private final SharedPreferences.OnSharedPreferenceChangeListener backupListener = (prefs, key) -> {
@@ -135,18 +145,25 @@ public final class MainActivity extends Activity {
 
     @Override
     public void onCreate(Bundle state) {
+        palette = Appearance.palette(this);
+        setTheme(palette.style);
         super.onCreate(state);
-        background = getColor(R.color.app_background);
-        surface = getColor(R.color.app_surface);
-        foreground = getColor(R.color.app_foreground);
-        secondary = getColor(R.color.app_secondary);
-        border = getColor(R.color.app_border);
-        action = getColor(R.color.app_action);
-        onAction = getColor(R.color.app_on_action);
-        ripple = getColor(R.color.app_ripple);
-        navigationSurface = getColor(R.color.app_navigation_surface);
-        activeContainer = getColor(R.color.app_selected_surface);
-        onActiveContainer = getColor(R.color.app_on_selected);
+        TypedArray colors = obtainStyledAttributes(R.styleable.AppPalette);
+        try {
+            background = colors.getColor(R.styleable.AppPalette_paletteBackground, 0);
+            surface = colors.getColor(R.styleable.AppPalette_paletteSurface, 0);
+            foreground = colors.getColor(R.styleable.AppPalette_paletteForeground, 0);
+            secondary = colors.getColor(R.styleable.AppPalette_paletteSecondary, 0);
+            border = colors.getColor(R.styleable.AppPalette_paletteBorder, 0);
+            action = colors.getColor(R.styleable.AppPalette_paletteAction, 0);
+            onAction = colors.getColor(R.styleable.AppPalette_paletteOnAction, 0);
+            ripple = colors.getColor(R.styleable.AppPalette_paletteRipple, 0);
+            navigationSurface = colors.getColor(R.styleable.AppPalette_paletteNavigationSurface, 0);
+            activeContainer = colors.getColor(R.styleable.AppPalette_paletteSelectedSurface, 0);
+            onActiveContainer = colors.getColor(R.styleable.AppPalette_paletteOnSelected, 0);
+        } finally {
+            colors.recycle();
+        }
 
         ledger = new Ledger(getApplicationContext());
         materialIcons = new MaterialIcons(this);
@@ -164,9 +181,16 @@ public final class MainActivity extends Activity {
             monthlyTrend = state.getBoolean("monthlyTrend");
             trendStart = YearMonth.parse(state.getString("trendStart", trendStart.toString()));
             trendEnd = YearMonth.parse(state.getString("trendEnd", trendEnd.toString()));
-            managingCategories = state.getBoolean("managingCategories");
+            settingsPage = SettingsPage.valueOf(state.getString("settingsPage",
+                    state.getBoolean("managingCategories") ? SettingsPage.CATEGORIES.name() : SettingsPage.ROOT.name()));
         }
-        if (state == null) recordsDate = LocalDate.now();
+        if (state == null) {
+            recordsDate = LocalDate.now();
+            if (Appearance.takeAppearanceReturn(this)) {
+                screen = Screen.SETTINGS;
+                settingsPage = SettingsPage.APPEARANCE;
+            }
+        }
         if (savedEditor == null) {
             renderScreen();
         } else {
@@ -186,7 +210,7 @@ public final class MainActivity extends Activity {
         state.putBoolean("monthlyTrend", monthlyTrend);
         state.putString("trendStart", trendStart.toString());
         state.putString("trendEnd", trendEnd.toString());
-        state.putBoolean("managingCategories", managingCategories);
+        state.putString("settingsPage", settingsPage.name());
         if (editor != null) {
             state.putBundle("editor", editor.snapshot());
             state.putBundle("original", editor.original);
@@ -211,9 +235,8 @@ public final class MainActivity extends Activity {
             showAnalysis();
         } else if (screen == Screen.ANALYSIS && monthlyTrend) {
             closeMonthlyTrend();
-        } else if (screen == Screen.SETTINGS && managingCategories) {
-            managingCategories = false;
-            showSettings();
+        } else if (screen == Screen.SETTINGS && settingsPage != SettingsPage.ROOT) {
+            openSettings(SettingsPage.ROOT);
         } else if (screen != Screen.RECORDS) {
             openScreen(Screen.RECORDS);
         } else {
@@ -228,7 +251,7 @@ public final class MainActivity extends Activity {
             analysisCategory = null;
             monthlyTrend = false;
         }
-        if (next != Screen.SETTINGS) managingCategories = false;
+        if (next != Screen.SETTINGS) settingsPage = SettingsPage.ROOT;
         if (next != Screen.SETTINGS) backupStatus = null;
         screen = next;
         editor = null;
@@ -246,11 +269,9 @@ public final class MainActivity extends Activity {
     private void showRecords() {
         rememberRecordPosition();
         LinearLayout page = page();
-        append(page, titleBar("記錄", null, iconButton(R.drawable.icon_add, "新增記錄",
-                () -> showEditor(null, LocalDate.now()))), 0);
-        append(page, monthControls(), 10);
+        append(page, pageTitle("記錄"), 0);
         List<Entry> entries = ledger.inMonth(month);
-        append(page, spendingTotal(MonthlySummary.spending(entries)), 10);
+        appendMonthlyOverview(page, MonthlySummary.spending(entries));
         ListView list = new ListView(this);
         list.setDivider(null);
         EntryRows rows = new EntryRows(entries, month);
@@ -260,7 +281,7 @@ public final class MainActivity extends Activity {
             showEditor(row.entry, row.date);
         });
         LinearLayout.LayoutParams listParams = new LinearLayout.LayoutParams(MATCH, 0, 1);
-        listParams.topMargin = dp(8);
+        listParams.topMargin = dp(ROW_GAP);
         page.addView(list, listParams);
         showPage(page, true);
         recordsList = list;
@@ -353,22 +374,28 @@ public final class MainActivity extends Activity {
             return;
         }
         LinearLayout page = page();
-        append(page, titleBar("分析", null, iconButton(R.drawable.nav_analysis, "每月支出趨勢", () -> {
+        append(page, titleBar("分析", null, headerAction("支出趨勢", () -> {
             monthlyTrend = true;
             showMonthlyTrend();
         })), 0);
-        append(page, monthControls(), 10);
+        List<Entry> entries = ledger.inMonth(month);
+        MonthlySummary summary = MonthlySummary.spending(entries);
+        appendMonthlyOverview(page, summary);
         LinearLayout report = vertical();
         ScrollView scroller = new ScrollView(this);
         scroller.addView(report);
-        page.addView(scroller, new LinearLayout.LayoutParams(MATCH, 0, 1));
-        List<Entry> entries = ledger.inMonth(month);
-        MonthlySummary summary = MonthlySummary.spending(entries);
-        append(report, spendingTotal(summary), 14);
-        append(report, categoryChart(summary, "支出類別"), 12);
-        append(report, dailyChart(summary), 12);
+        LinearLayout.LayoutParams body = new LinearLayout.LayoutParams(MATCH, 0, 1);
+        body.topMargin = dp(ROW_GAP);
+        page.addView(scroller, body);
+        append(report, categoryChart(summary, "支出類別"), 0);
+        append(report, dailyChart(summary), SECTION_GAP);
         showPage(page, true);
         refreshPendingQuotes(entries);
+    }
+
+    private void appendMonthlyOverview(LinearLayout page, MonthlySummary summary) {
+        append(page, monthControls(), ROW_GAP);
+        append(page, spendingTotal(summary), ROW_GAP);
     }
 
     private void closeMonthlyTrend() {
@@ -548,9 +575,14 @@ public final class MainActivity extends Activity {
         return card;
     }
 
-    private static int categoryColor(int index) {
-        return index < CATEGORY_COLORS.length ? CATEGORY_COLORS[index]
+    private int categoryColor(int index) {
+        int color = index < CATEGORY_COLORS.length ? CATEGORY_COLORS[index]
                 : Color.HSVToColor(new float[]{(index * 137.5f) % 360, .60f, .93f});
+        if (palette != Appearance.Palette.IVORY) return color;
+        float[] hsv = new float[3];
+        Color.colorToHSV(color, hsv);
+        hsv[2] *= .62f;
+        return Color.HSVToColor(hsv);
     }
 
     private static String categoryLabel(String name) { return name.isEmpty() ? "未分類" : name; }
@@ -682,40 +714,157 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void openSettings(SettingsPage destination) {
+        backupStatus = null;
+        settingsPage = destination;
+        showSettings();
+    }
+
     private void showSettings() {
-        if (managingCategories) {
-            showCategorySettings();
-            return;
+        switch (settingsPage) {
+            case CATEGORIES: showCategorySettings(); return;
+            case DATA: showDataSettings(); return;
+            case BACKUP: showBackupSettings(); return;
+            case APPEARANCE: showAppearanceSettings(); return;
+            default: break;
         }
         LinearLayout page = page();
         append(page, pageTitle("設定"), 0);
-        LinearLayout settings = vertical();
-        append(settings, text("資料管理", 15, secondary, true), 14);
-        Button export = button("匯出 CSV", true);
-        export.setOnClickListener(view -> openCsv(true));
-        append(settings, export, 10);
-        Button importCsv = button("匯入 CSV", false);
-        importCsv.setOnClickListener(view -> openCsv(false));
-        append(settings, importCsv, 8);
-        Button categories = fieldButton("交易類別");
-        setButtonIcons(categories, 0, R.drawable.icon_next);
-        categories.setOnClickListener(view -> {
-            managingCategories = true;
-            showCategorySettings();
-        });
-        append(settings, categories, 18);
-        addBackupSettings(settings);
-        ScrollView scroller = new ScrollView(this);
-        scroller.addView(settings);
-        page.addView(scroller, new LinearLayout.LayoutParams(MATCH, 0, 1));
+        LinearLayout content = settingsContent(page);
+        addSettingsLink(content, "交易類別", SettingsPage.CATEGORIES);
+        addSettingsLink(content, "資料管理", SettingsPage.DATA);
+        addSettingsLink(content, "雲端備份", SettingsPage.BACKUP);
+        addSettingsLink(content, "外觀", SettingsPage.APPEARANCE);
+        append(content, text("版本 " + versionName(), 14, secondary, false), SECTION_GAP);
+        append(content, text("更新日期 " + getString(R.string.release_date), 14, secondary, false), 6);
         showPage(page, true);
     }
 
+    private String versionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException unavailable) {
+            return "—";
+        }
+    }
+
+    private void addSettingsLink(LinearLayout content, String label, SettingsPage destination) {
+        Button link = fieldButton(label);
+        setButtonIcons(link, 0, R.drawable.icon_next);
+        link.setOnClickListener(view -> openSettings(destination));
+        append(content, link, ROW_GAP);
+    }
+
+    private LinearLayout settingsContent(LinearLayout page) {
+        ScrollView scroller = new ScrollView(this);
+        LinearLayout content = vertical();
+        content.setPadding(0, 0, 0, dp(SECTION_GAP));
+        scroller.addView(content);
+        page.addView(scroller, new LinearLayout.LayoutParams(MATCH, 0, 1));
+        return content;
+    }
+
+    private LinearLayout settingsSubpage(String title) {
+        LinearLayout page = page();
+        append(page, subpageTitle(title, "返回設定", () -> openSettings(SettingsPage.ROOT)), 0);
+        return page;
+    }
+
+    private void showDataSettings() {
+        LinearLayout page = settingsSubpage("資料管理");
+        LinearLayout content = settingsContent(page);
+        Button export = button("匯出 CSV", true);
+        export.setOnClickListener(view -> openCsv(true));
+        append(content, export, SECTION_GAP);
+        Button importCsv = button("匯入 CSV", false);
+        importCsv.setOnClickListener(view -> openCsv(false));
+        append(content, importCsv, ROW_GAP);
+        showPage(page, true);
+    }
+
+    private void showBackupSettings() {
+        LinearLayout page = settingsSubpage("雲端備份");
+        addBackupSettings(settingsContent(page));
+        showPage(page, true);
+    }
+
+    private void showAppearanceSettings() {
+        LinearLayout page = settingsSubpage("外觀");
+        LinearLayout content = settingsContent(page);
+        append(content, text("App 圖示", 17, foreground, true), SECTION_GAP);
+        Appearance.Launcher launcher = Appearance.launcher(this);
+        for (Appearance.Launcher option : Appearance.Launcher.values()) {
+            LinearLayout row = appearanceOption(option.label, option == launcher, () -> {
+                if (option != launcher) changeLauncher(option);
+            });
+            ImageView preview = new ImageView(this);
+            preview.setImageResource(option.icon);
+            preview.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            row.addView(preview, 0, new LinearLayout.LayoutParams(dp(38), dp(38)));
+            append(content, row, ROW_GAP);
+        }
+        append(content, text("更換圖示後，重新開啟 App 會回到外觀頁。", 13, secondary, false), 8);
+        append(content, text("介面配色", 17, foreground, true), SECTION_GAP);
+        for (Appearance.Palette option : Appearance.Palette.values()) {
+            LinearLayout row = appearanceOption(option.label, option == palette, () -> {
+                if (option == palette) return;
+                Appearance.setPalette(this, option);
+                recreate();
+            });
+            ContextThemeWrapper preview = new ContextThemeWrapper(this, option.style);
+            TypedArray colors = preview.obtainStyledAttributes(R.styleable.AppPalette);
+            int previewBackground;
+            int previewAction;
+            try {
+                previewBackground = colors.getColor(R.styleable.AppPalette_paletteBackground, 0);
+                previewAction = colors.getColor(R.styleable.AppPalette_paletteAction, 0);
+            } finally {
+                colors.recycle();
+            }
+            View swatch = new View(this);
+            swatch.setBackground(tile(previewAction, previewBackground, 12));
+            row.addView(swatch, 0, new LinearLayout.LayoutParams(dp(24), dp(24)));
+            append(content, row, ROW_GAP);
+        }
+        showPage(page, true);
+    }
+
+    private void changeLauncher(Appearance.Launcher option) {
+        try {
+            Appearance.setLauncher(this, option);
+            finishAndRemoveTask();
+        } catch (RuntimeException unavailable) {
+            message("無法更新 App 圖示。");
+        }
+    }
+
+    private LinearLayout appearanceOption(String label, boolean chosen, Runnable select) {
+        LinearLayout row = horizontal();
+        row.setMinimumHeight(dp(58));
+        row.setPadding(dp(12), dp(7), dp(12), dp(7));
+        row.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), null,
+                tile(surface, border, 12)));
+        row.setSelected(chosen);
+        row.setFocusable(true);
+        row.setContentDescription(label + (chosen ? "，目前使用" : ""));
+        row.setOnClickListener(view -> select.run());
+        TextView name = text(label, 16, foreground, true);
+        name.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams title = new LinearLayout.LayoutParams(0, WRAP, 1);
+        title.setMarginStart(dp(12));
+        row.addView(name, title);
+        if (chosen) {
+            TextView checked = text("使用中", 13, action, true);
+            checked.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            row.addView(checked);
+        }
+        return row;
+    }
+
     private void addBackupSettings(LinearLayout settings) {
-        append(settings, text("雲端備份", 17, foreground, true), 22);
         backupStatus = text("", 14, secondary, false);
         backupStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        append(settings, backupStatus, 6);
+        append(settings, backupStatus, SECTION_GAP);
         updateBackupStatus();
         if (DropboxBackup.connected(this)) {
             android.widget.Switch automatic = new android.widget.Switch(this);
@@ -867,13 +1016,9 @@ public final class MainActivity extends Activity {
     private void showCategorySettings(int scrollY) {
         backupStatus = null;
         LinearLayout page = page();
-        append(page, subpageTitle("交易類別", "返回設定", () -> {
-            managingCategories = false;
-            showSettings();
-        }), 0);
-        Button add = button("新增類別", true);
-        add.setOnClickListener(view -> editCategory(null));
-        append(page, add, 12);
+        append(page, titleBar("交易類別",
+                iconButton(R.drawable.icon_back, "返回設定", () -> openSettings(SettingsPage.ROOT)),
+                headerAction("新增", () -> editCategory(null))), 0);
         ScrollView list = new ScrollView(this);
         LinearLayout rows = vertical();
         List<Category> categories = ledger.categories();
@@ -890,7 +1035,7 @@ public final class MainActivity extends Activity {
             setCategoryIcons(row, category.iconKey, R.drawable.icon_next, foreground);
             row.setOnClickListener(view -> editCategory(category));
             line.addView(row, new LinearLayout.LayoutParams(0, WRAP, 1));
-            append(rows, line, 6);
+            append(rows, line, ROW_GAP);
         }
         list.addView(rows);
         page.addView(list, new LinearLayout.LayoutParams(MATCH, 0, 1));
@@ -1329,7 +1474,7 @@ public final class MainActivity extends Activity {
     private LinearLayout page() {
         LinearLayout layout = vertical();
         layout.setBackgroundColor(background);
-        layout.setPadding(dp(16), dp(12), dp(16), dp(12));
+        layout.setPadding(dp(PAGE_INSET), dp(PAGE_VERTICAL_INSET), dp(PAGE_INSET), dp(PAGE_VERTICAL_INSET));
         layout.setFocusableInTouchMode(true);
         return layout;
     }
@@ -1341,14 +1486,32 @@ public final class MainActivity extends Activity {
     private LinearLayout titleBar(String title, View left, View right) {
         LinearLayout row = horizontal();
         row.setMinimumHeight(dp(48));
-        row.addView(left == null ? new View(this) : left, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        int side = dp(48);
+        if (right != null) {
+            int unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+            right.measure(unspecified, unspecified);
+            side = Math.max(side, right.getMeasuredWidth());
+        }
+        row.addView(left == null ? new View(this) : left, new LinearLayout.LayoutParams(side, dp(48)));
         TextView heading = text(title, 28, foreground, false);
         heading.setGravity(Gravity.CENTER);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
         row.addView(heading, new LinearLayout.LayoutParams(0, WRAP, 1));
-        row.addView(right == null ? new View(this) : right, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        row.addView(right == null ? new View(this) : right, new LinearLayout.LayoutParams(side, dp(48)));
         return row;
+    }
+
+    private Button headerAction(String label, Runnable action) {
+        Button link = button(label, false);
+        link.setTextSize(14);
+        link.setMinWidth(dp(48));
+        link.setPadding(dp(4), 0, dp(4), 0);
+        link.setTextColor(this.action);
+        link.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), null,
+                tile(surface, surface, 16)));
+        link.setOnClickListener(view -> action.run());
+        return link;
     }
 
     private LinearLayout subpageTitle(String title, String backLabel, Runnable back) {
@@ -1652,19 +1815,27 @@ public final class MainActivity extends Activity {
         public View getView(int position, View recycled, ViewGroup parent) {
             HistoryRow record = getItem(position);
             if (record.entry == null) {
-                LinearLayout line = recycled instanceof LinearLayout ? (LinearLayout) recycled : horizontal();
-                if (line.getChildCount() == 0) {
+                FrameLayout group = recycled instanceof FrameLayout ? (FrameLayout) recycled : new FrameLayout(MainActivity.this);
+                LinearLayout line;
+                if (group.getChildCount() == 0) {
+                    group.setPadding(0, dp(10), 0, dp(4));
+                    line = horizontal();
                     line.setMinimumHeight(dp(48));
                     line.setPadding(dp(12), 0, dp(12), 0);
                     line.addView(text("", 15, secondary, true), new LinearLayout.LayoutParams(0, WRAP, 1));
                     if (addDates) addTrailingIcon(line, R.drawable.icon_add);
+                    group.addView(line, new FrameLayout.LayoutParams(MATCH, WRAP));
+                } else {
+                    line = (LinearLayout) group.getChildAt(0);
                 }
                 boolean today = addDates && record.date.equals(LocalDate.now());
                 TextView label = (TextView) line.getChildAt(0);
                 label.setText(DAY.format(record.date) + (today ? " · 今天" : ""));
                 label.setTextColor(today ? action : secondary);
-                line.setContentDescription(DATE.format(record.date) + (addDates ? "，新增記錄" : ""));
-                return line;
+                int fill = today ? activeContainer : navigationSurface;
+                line.setBackground(tile(fill, fill, 10));
+                group.setContentDescription(DATE.format(record.date) + (addDates ? "，新增記錄" : ""));
+                return group;
             }
             EntryRow row = recycled instanceof EntryRow ? (EntryRow) recycled : new EntryRow();
             Entry entry = record.entry;
@@ -1689,7 +1860,7 @@ public final class MainActivity extends Activity {
 
         EntryRow() {
             super(MainActivity.this);
-            setPadding(0, dp(3), 0, dp(3));
+            setPadding(0, dp(4), 0, dp(4));
             LinearLayout row = horizontal();
             row.setPadding(dp(12), dp(10), dp(12), dp(10));
             row.setBackground(tile(surface, border, 12));
@@ -1751,7 +1922,7 @@ public final class MainActivity extends Activity {
             ScrollView scroller = new ScrollView(MainActivity.this);
             scroller.setClipToPadding(false);
             LinearLayout fields = vertical();
-            fields.setPadding(0, dp(14), 0, dp(12));
+            fields.setPadding(0, dp(SECTION_GAP), 0, dp(SECTION_GAP));
             scroller.addView(fields, new ScrollView.LayoutParams(MATCH, WRAP));
             page.addView(scroller, new LinearLayout.LayoutParams(MATCH, 0, 1));
 
@@ -1871,7 +2042,7 @@ public final class MainActivity extends Activity {
                 return;
             }
             GridLayout grid = newGrid(2);
-            grid.setPadding(dp(12), dp(4), dp(12), dp(4));
+            grid.setPadding(dp(16), dp(8), dp(16), dp(8));
             ScrollView scroller = new ScrollView(MainActivity.this);
             scroller.addView(grid, new ScrollView.LayoutParams(MATCH, WRAP));
             AlertDialog dialog = alert("選擇類別")

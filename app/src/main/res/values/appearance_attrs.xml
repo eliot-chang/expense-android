@@ -1,0 +1,15 @@
+<resources>
+    <declare-styleable name="AppPalette">
+        <attr name="paletteBackground" format="color" />
+        <attr name="paletteSurface" format="color" />
+        <attr name="paletteForeground" format="color" />
+        <attr name="paletteSecondary" format="color" />
+        <attr name="paletteBorder" format="color" />
+        <attr name="paletteAction" format="color" />
+        <attr name="paletteOnAction" format="color" />
+        <attr name="paletteRipple" format="color" />
+        <attr name="paletteNavigationSurface" format="color" />
+        <attr name="paletteSelectedSurface" format="color" />
+        <attr name="paletteOnSelected" format="color" />
+    </declare-styleable>
+</resources>

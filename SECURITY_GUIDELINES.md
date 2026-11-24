@@ -42,3 +42,7 @@
 - [Android 安全檢查清單](https://developer.android.com/privacy-and-security/security-tips)
 - [OWASP CSV 公式處理風險](https://community.owasp.org/attacks/CSV_Injection)
 - [Dropbox OAuth 指南](https://docs.dropboxapi.com/dropbox-api/docs/oauth)
+
+## 0.6.7 啟動入口調整
+
+外觀可切換兩個公開的 Launcher 入口別名。實際 MainActivity 設為不公開，別名都使用同一個 Activity，該 Activity 只初始化介面且不讀取入口 Intent 的資料。配色偏好儲存在 App 私有設定。

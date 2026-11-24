@@ -39,4 +39,10 @@ fi
 adb=("$adb_path" -P "$port" -s "$selected")
 bash "$project/build-apk.sh"
 "${adb[@]}" install -r "$project/build/account-book.apk"
-"${adb[@]}" shell am start -W -n com.eliot.accountbook/.MainActivity
+launcher="$("${adb[@]}" shell cmd package resolve-activity --brief -a android.intent.action.MAIN \
+    -c android.intent.category.LAUNCHER com.eliot.accountbook | tr -d '\r' | tail -n 1)"
+if [[ "$launcher" != com.eliot.accountbook/* ]]; then
+    echo "無法找出我的記帳的啟動項目。" >&2
+    exit 1
+fi
+"${adb[@]}" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$launcher"

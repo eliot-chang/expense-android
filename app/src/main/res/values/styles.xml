@@ -1,16 +1,77 @@
 <resources>
     <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">@color/app_action</item>
-        <item name="android:colorControlNormal">@color/app_secondary</item>
-        <item name="android:colorBackground">@color/app_background</item>
-        <item name="android:colorBackgroundFloating">@color/app_surface</item>
-        <item name="android:textColorPrimary">@color/app_foreground</item>
-        <item name="android:textColorSecondary">@color/app_secondary</item>
-        <item name="android:statusBarColor">@color/app_background</item>
-        <item name="android:navigationBarColor">@color/app_navigation_surface</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
-        <item name="android:windowBackground">@color/app_background</item>
+        <item name="paletteBackground">@color/app_background</item>
+        <item name="paletteSurface">@color/app_surface</item>
+        <item name="paletteForeground">@color/app_foreground</item>
+        <item name="paletteSecondary">@color/app_secondary</item>
+        <item name="paletteBorder">@color/app_border</item>
+        <item name="paletteAction">@color/app_action</item>
+        <item name="paletteOnAction">@color/app_on_action</item>
+        <item name="paletteRipple">@color/app_ripple</item>
+        <item name="paletteNavigationSurface">@color/app_navigation_surface</item>
+        <item name="paletteSelectedSurface">@color/app_selected_surface</item>
+        <item name="paletteOnSelected">@color/app_on_selected</item>
+        <item name="android:colorAccent">?attr/paletteAction</item>
+        <item name="android:colorControlNormal">?attr/paletteSecondary</item>
+        <item name="android:colorBackground">?attr/paletteBackground</item>
+        <item name="android:colorBackgroundFloating">?attr/paletteSurface</item>
+        <item name="android:textColorPrimary">?attr/paletteForeground</item>
+        <item name="android:textColorSecondary">?attr/paletteSecondary</item>
+        <item name="android:statusBarColor">?attr/paletteBackground</item>
+        <item name="android:navigationBarColor">?attr/paletteNavigationSurface</item>
+        <item name="android:windowBackground">?attr/paletteBackground</item>
+    </style>
+    <style name="AppThemeIvory" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="paletteBackground">#F5F0E6</item>
+        <item name="paletteSurface">#FFF9EF</item>
+        <item name="paletteForeground">#302316</item>
+        <item name="paletteSecondary">#665540</item>
+        <item name="paletteBorder">#99846A</item>
+        <item name="paletteAction">#6D4A16</item>
+        <item name="paletteOnAction">#FFF9E7</item>
+        <item name="paletteRipple">#1C6D4A16</item>
+        <item name="paletteNavigationSurface">#F1E8D8</item>
+        <item name="paletteSelectedSurface">#EDD6A9</item>
+        <item name="paletteOnSelected">#44300F</item>
+        <item name="android:colorAccent">?attr/paletteAction</item>
+        <item name="android:colorControlNormal">?attr/paletteSecondary</item>
+        <item name="android:colorBackground">?attr/paletteBackground</item>
+        <item name="android:colorBackgroundFloating">?attr/paletteSurface</item>
+        <item name="android:textColorPrimary">?attr/paletteForeground</item>
+        <item name="android:textColorSecondary">?attr/paletteSecondary</item>
+        <item name="android:statusBarColor">?attr/paletteBackground</item>
+        <item name="android:navigationBarColor">?attr/paletteNavigationSurface</item>
+        <item name="android:windowBackground">?attr/paletteBackground</item>
+    </style>
+    <style name="AppThemeRose" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="paletteBackground">#1D191D</item>
+        <item name="paletteSurface">#2C262D</item>
+        <item name="paletteForeground">#F9EEF1</item>
+        <item name="paletteSecondary">#C9B5BC</item>
+        <item name="paletteBorder">#856C7A</item>
+        <item name="paletteAction">#DE9F95</item>
+        <item name="paletteOnAction">#311B24</item>
+        <item name="paletteRipple">#30DE9F95</item>
+        <item name="paletteNavigationSurface">#251E25</item>
+        <item name="paletteSelectedSurface">#4B323D</item>
+        <item name="paletteOnSelected">#FBD5CD</item>
+        <item name="android:colorAccent">?attr/paletteAction</item>
+        <item name="android:colorControlNormal">?attr/paletteSecondary</item>
+        <item name="android:colorBackground">?attr/paletteBackground</item>
+        <item name="android:colorBackgroundFloating">?attr/paletteSurface</item>
+        <item name="android:textColorPrimary">?attr/paletteForeground</item>
+        <item name="android:textColorSecondary">?attr/paletteSecondary</item>
+        <item name="android:statusBarColor">?attr/paletteBackground</item>
+        <item name="android:navigationBarColor">?attr/paletteNavigationSurface</item>
+        <item name="android:windowBackground">?attr/paletteBackground</item>
     </style>
 </resources>
