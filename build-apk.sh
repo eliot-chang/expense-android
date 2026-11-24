@@ -44,7 +44,7 @@ EOF
 "$build_tools/aapt2" link -I "$android_jar" \
     --manifest "$project/app/src/main/AndroidManifest.xml" \
     -A "$staging/assets" \
-    --java "$staging/generated" --version-code 15 --version-name 0.7.1 \
+    --java "$staging/generated" --version-code 16 --version-name 0.7.2 \
     -o "$staging/unsigned.apk" "$staging/resources.zip" "$staging/local-resources.zip"
 
 "${java_bin}javac" --release 8 -classpath "$android_jar" \

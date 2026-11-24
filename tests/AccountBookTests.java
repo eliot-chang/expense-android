@@ -116,12 +116,21 @@ public final class AccountBookTests {
         ByteArrayOutputStream zipBytes = new ByteArrayOutputStream();
         BackupArchive.write(zipBytes, entries, categories);
 
-        BackupArchive.Snapshot snapshot = BackupArchive.read(new ByteArrayInputStream(zipBytes.toByteArray()));
+        BackupArchive.Snapshot snapshot = BackupArchive.readAny(new ByteArrayInputStream(zipBytes.toByteArray()));
+        checkTrue(snapshot.fromZip, "ZIP should be auto-detected");
         checkEq(2, snapshot.ledger.entries.size());
         checkEq(3, snapshot.categories.size());
         checkEq(2, snapshot.activeCategoryCount());
         checkEq("symbols_outlined:ramen_dining", snapshot.categories.get(0).iconKey);
         checkEq("0.215", snapshot.ledger.entries.get(1).quote.rate.toPlainString());
+
+        // Auto-detect plain Piggy CSV through readAny
+        String plainCsv = "日期,類型,帳號,類別,金額,手續費,備註\r\n2026/11/24 (週二),支出,台幣,Eat,180,0,麵\r\n";
+        BackupArchive.Snapshot csvSnap = BackupArchive.readAny(
+                new ByteArrayInputStream(plainCsv.getBytes(StandardCharsets.UTF_8)));
+        checkTrue(!csvSnap.fromZip, "CSV should be auto-detected as non-ZIP");
+        checkEq(1, csvSnap.ledger.entries.size());
+        checkEq(0, csvSnap.categories.size());
 
         // Reject ZIP Slip path traversal
         ByteArrayOutputStream evilZip = new ByteArrayOutputStream();

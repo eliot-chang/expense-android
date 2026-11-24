@@ -80,11 +80,10 @@ import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 public final class MainActivity extends Activity {
-    private static final int PICK_CSV = 10;
+    private static final int PICK_IMPORT = 10;
     private static final int CREATE_CSV = 11;
     private static final int CREATE_BACKUP = 12;
     private static final int CREATE_SAFE_CSV = 13;
-    private static final int PICK_BACKUP_ZIP = 14;
 
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
@@ -912,7 +911,7 @@ public final class MainActivity extends Activity {
 
         append(content, sectionHeader("帳本與同步"), 18);
         LinearLayout dataCard = groupedCard();
-        addMenuRow(dataCard, "symbols_outlined:swap_horiz", "資料管理", "ZIP 完整備份還原、CSV 匯入與安全匯出",
+        addMenuRow(dataCard, "symbols_outlined:swap_horiz", "資料管理", "匯入／還原（CSV、ZIP）與備份匯出",
                 () -> openSettings(SettingsPage.DATA), false);
         addMenuRow(dataCard, "symbols_outlined:cloud_done", "雲端備份",
                 DropboxBackup.connected(this) ? "Dropbox 已連結" : "尚未連結 Dropbox",
@@ -953,28 +952,27 @@ public final class MainActivity extends Activity {
         LinearLayout page = settingsSubpage("資料管理");
         LinearLayout content = settingsContent(page);
 
-        append(content, sectionHeader("完整備份與還原（ZIP）"), 8);
-        LinearLayout zipCard = groupedCard();
-        addMenuRow(zipCard, "symbols_outlined:folder_zip", "匯出完整備份（ZIP）",
-                "同時封存帳本、類別順序與圖示，支援完整還原", this::openBackupFile, false);
-        addMenuRow(zipCard, "symbols_outlined:restore", "從完整備份還原（ZIP）",
-                "可選擇合併匯入或覆蓋還原交易與類別設定", this::openBackupRestore, true);
-        append(content, zipCard, 6);
+        append(content, sectionHeader("匯入與還原"), 8);
+        LinearLayout importCard = groupedCard();
+        addMenuRow(importCard, "symbols_outlined:restore", "匯入 / 還原帳本",
+                "自動辨識小豬 CSV、AccountBook CSV 與完整備份 ZIP，支援合併或覆蓋",
+                this::openLedgerImport, false);
+        append(content, importCard, 6);
 
-        append(content, sectionHeader("CSV 匯入與匯出"), 18);
-        LinearLayout csvCard = groupedCard();
-        addMenuRow(csvCard, "symbols_outlined:upload_file", "匯入 CSV 帳本",
-                "相容 Piggy Accounting 7 欄與 10 欄外幣格式（上限 10 MB / 5 萬筆）",
-                () -> openCsv(PICK_CSV), false);
-        addMenuRow(csvCard, "symbols_outlined:download", "匯出原樣 CSV",
+        append(content, sectionHeader("匯出與備份"), 18);
+        LinearLayout exportCard = groupedCard();
+        addMenuRow(exportCard, "symbols_outlined:folder_zip", "匯出完整備份（ZIP）",
+                "同時封存帳本、類別順序與圖示，換機還原最完整",
+                this::openBackupFile, false);
+        addMenuRow(exportCard, "symbols_outlined:download", "匯出原樣 CSV",
                 "保留完整原始內容，供再次匯入或搬移",
                 () -> openCsv(CREATE_CSV), true);
-        addMenuRow(csvCard, "symbols_outlined:table_view", "匯出試算表安全版 CSV",
+        addMenuRow(exportCard, "symbols_outlined:table_view", "匯出試算表安全版 CSV",
                 "附 UTF-8 BOM 並自動跳脫 = + - @ 公式前綴，適合 Excel / Sheets",
                 () -> openCsv(CREATE_SAFE_CSV), true);
-        append(content, csvCard, 6);
+        append(content, exportCard, 6);
 
-        append(content, text("提示：原樣 CSV 與 ZIP 皆保留原始備註供日後還原；若要交由試算表軟體開啟，建議使用「試算表安全版 CSV」。",
+        append(content, text("提示：單一入口自動支援小豬 7 欄、外幣 10 欄 CSV 與完整備份 ZIP（上限 10 MB / 5 萬筆）。若要交由試算表檢視，建議匯出「試算表安全版 CSV」。",
                 12, secondary, false), 12);
         showPage(page, true);
     }
@@ -1174,8 +1172,8 @@ public final class MainActivity extends Activity {
         LinearLayout localCard = groupedCard();
         addMenuRow(localCard, "symbols_outlined:folder_zip", "匯出備份檔（ZIP）",
                 "儲存到本機或雲端硬碟", this::openBackupFile, false);
-        addMenuRow(localCard, "symbols_outlined:restore", "從備份檔還原（ZIP）",
-                "匯入或還原先前建立的備份 ZIP", this::openBackupRestore, true);
+        addMenuRow(localCard, "symbols_outlined:restore", "匯入 / 還原帳本（CSV / ZIP）",
+                "自動支援小豬 CSV、AccountBook CSV 與備份 ZIP", this::openLedgerImport, true);
         append(settings, localCard, 6);
     }
 
@@ -1640,7 +1638,7 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void openBackupRestore() {
+    private void openLedgerImport() {
         if (csvBusy) {
             message("正在處理檔案作業。");
             return;
@@ -1649,7 +1647,7 @@ public final class MainActivity extends Activity {
                 .setType("*/*");
         try {
             csvBusy = true;
-            startActivityForResult(intent, PICK_BACKUP_ZIP);
+            startActivityForResult(intent, PICK_IMPORT);
         } catch (android.content.ActivityNotFoundException unavailable) {
             csvBusy = false;
             message("這台裝置缺少可選擇檔案的應用程式。");
@@ -1661,10 +1659,9 @@ public final class MainActivity extends Activity {
             message("正在處理檔案作業。");
             return;
         }
-        boolean exporting = requestCode == CREATE_CSV || requestCode == CREATE_SAFE_CSV;
-        Intent intent = new Intent(exporting ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT)
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
-                .setType(exporting ? "text/csv" : "*/*");
+                .setType("text/csv");
         if (requestCode == CREATE_CSV) {
             intent.putExtra(Intent.EXTRA_TITLE, "AccountBook-" + LocalDate.now() + ".csv");
         } else if (requestCode == CREATE_SAFE_CSV) {
@@ -1682,8 +1679,8 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request != PICK_CSV && request != CREATE_CSV && request != CREATE_SAFE_CSV
-                && request != CREATE_BACKUP && request != PICK_BACKUP_ZIP) return;
+        if (request != PICK_IMPORT && request != CREATE_CSV && request != CREATE_SAFE_CSV
+                && request != CREATE_BACKUP) return;
         if (result != RESULT_OK || data == null || data.getData() == null) {
             csvBusy = false;
             return;
@@ -1692,12 +1689,10 @@ public final class MainActivity extends Activity {
         csvBusy = true;
         if (request == CREATE_BACKUP) {
             writeBackupFile(uri);
-        } else if (request == PICK_BACKUP_ZIP) {
-            readBackupFile(uri);
-        } else if (request == CREATE_CSV || request == CREATE_SAFE_CSV) {
-            writeExport(uri, request == CREATE_SAFE_CSV);
+        } else if (request == PICK_IMPORT) {
+            readAnyImport(uri);
         } else {
-            readCsvImport(uri);
+            writeExport(uri, request == CREATE_SAFE_CSV);
         }
     }
 
@@ -1720,17 +1715,17 @@ public final class MainActivity extends Activity {
         }, "write-local-backup").start();
     }
 
-    private void readBackupFile(Uri uri) {
+    private void readAnyImport(Uri uri) {
         new Thread(() -> {
             try (InputStream stream = getContentResolver().openInputStream(uri)) {
-                if (stream == null) throw new IOException("無法開啟這個備份檔。");
-                BackupArchive.Snapshot snapshot = BackupArchive.read(stream);
+                if (stream == null) throw new IOException("無法開啟這個檔案。");
+                BackupArchive.Snapshot snapshot = BackupArchive.readAny(stream);
                 runOnUiThread(() -> previewBackupRestore(snapshot));
             } catch (IOException | RuntimeException failure) {
-                runOnUiThread(() -> csvFailed("無法讀取備份檔",
-                        failure.getMessage() == null ? "無法解析這個 ZIP 備份檔。" : failure.getMessage()));
+                runOnUiThread(() -> csvFailed("無法匯入檔案",
+                        failure.getMessage() == null ? "無法解析這個 CSV 或 ZIP 檔案。" : failure.getMessage()));
             }
-        }, "read-local-backup").start();
+        }, "read-ledger-import").start();
     }
 
     private void previewBackupRestore(BackupArchive.Snapshot snapshot) {
@@ -1739,11 +1734,13 @@ public final class MainActivity extends Activity {
             return;
         }
         int entryCount = snapshot.ledger.entries.size();
-        int categoryCount = snapshot.activeCategoryCount();
-        String summary = "備份內容包含 " + entryCount + " 筆記錄與 " + categoryCount + " 個啟用類別。\n\n"
-                + "• 合併匯入：保留現有帳本，加入未匯入過的記錄並補齊類別圖示。\n"
-                + "• 覆蓋還原：清空目前帳本與類別，完整重建備份內容與類別排序。";
-        alert("從備份檔還原")
+        String intro = snapshot.fromZip
+                ? "偵測為完整備份（ZIP），包含 " + entryCount + " 筆記錄與 " + snapshot.activeCategoryCount() + " 個啟用類別。"
+                : "偵測為 CSV 帳本，包含 " + entryCount + " 筆記錄（既有自訂類別圖示與排序會保留）。";
+        String summary = intro + "\n\n"
+                + "• 合併匯入：保留現有帳本，加入未匯入過的記錄。\n"
+                + "• 覆蓋還原：以這份檔案的內容取代目前帳本記錄。";
+        alert("匯入 / 還原帳本")
                 .setMessage(summary)
                 .setNegativeButton("取消", (dialog, which) -> csvBusy = false)
                 .setNeutralButton("覆蓋還原", (dialog, which) -> confirmReplaceRestore(snapshot))
@@ -1753,8 +1750,9 @@ public final class MainActivity extends Activity {
     }
 
     private void confirmReplaceRestore(BackupArchive.Snapshot snapshot) {
+        String scope = snapshot.fromZip ? "記錄與類別設定" : "帳本記錄（既有自訂類別圖示會保留）";
         alert("確認覆蓋目前帳本？")
-                .setMessage("這會以備份中的 " + snapshot.ledger.entries.size() + " 筆記錄與類別設定取代裝置上現有資料，無法復原。")
+                .setMessage("這會以檔案中的 " + snapshot.ledger.entries.size() + " 筆資料取代裝置上現有" + scope + "，無法復原。")
                 .setNegativeButton("取消", (dialog, which) -> csvBusy = false)
                 .setPositiveButton("確定覆蓋", (dialog, which) -> applyBackupRestore(snapshot, true))
                 .setOnCancelListener(dialog -> csvBusy = false)
@@ -1771,29 +1769,21 @@ public final class MainActivity extends Activity {
                     if (isDestroyed() || isFinishing()) return;
                     if (editor == null) renderScreen();
                     if (replaceExisting) {
-                        message("已完整還原 " + count + " 筆記錄與類別設定。");
+                        message(snapshot.fromZip
+                                ? "已完整還原 " + count + " 筆記錄與類別設定。"
+                                : "已覆蓋還原 " + count + " 筆記錄。");
                     } else if (count == 0) {
-                        message("已同步類別設定，記錄先前已匯入過。");
+                        message(snapshot.fromZip
+                                ? "已同步類別設定，記錄先前已匯入過。"
+                                : "這份檔案已經匯入過。");
                     } else {
-                        message("已合併匯入 " + count + " 筆記錄與類別設定。");
+                        message("已匯入 " + count + " 筆記錄。");
                     }
                 });
             } catch (RuntimeException failure) {
-                runOnUiThread(() -> csvFailed("還原失敗", "寫入帳本時發生錯誤，既有資料已保持完整。"));
+                runOnUiThread(() -> csvFailed("匯入失敗", "寫入帳本時發生錯誤，既有資料已保持完整。"));
             }
-        }, "apply-local-backup").start();
-    }
-
-    private void readCsvImport(Uri uri) {
-        new Thread(() -> {
-            try (InputStream stream = getContentResolver().openInputStream(uri)) {
-                if (stream == null) throw new IOException("無法開啟這個 CSV。");
-                PiggyCsv.Batch batch = PiggyCsv.read(stream);
-                runOnUiThread(() -> previewImport(batch));
-            } catch (IOException | SecurityException failure) {
-                runOnUiThread(() -> importFailed(failure.getMessage()));
-            }
-        }, "read-ledger-csv").start();
+        }, "apply-ledger-import").start();
     }
 
     private void writeExport(Uri uri, boolean spreadsheetSafe) {
@@ -1816,41 +1806,6 @@ public final class MainActivity extends Activity {
                 }
             });
         }, "export-ledger-csv").start();
-    }
-
-    private void previewImport(PiggyCsv.Batch batch) {
-        if (isDestroyed() || isFinishing()) {
-            csvBusy = false;
-            return;
-        }
-        AlertDialog dialog = alert("匯入舊帳")
-                .setMessage("新增 " + batch.entries.size() + " 筆記錄？已有的記錄會保留。")
-                .setNegativeButton("取消", (view, which) -> csvBusy = false)
-                .setPositiveButton("匯入", (view, which) -> writeImport(batch))
-                .setOnCancelListener(view -> csvBusy = false)
-                .create();
-        dialog.show();
-    }
-
-    private void writeImport(PiggyCsv.Batch batch) {
-        new Thread(() -> {
-            try (Ledger worker = new Ledger(getApplicationContext())) {
-                int count = worker.addImport(batch);
-                if (count > 0) BackupJobs.changed(getApplicationContext());
-                runOnUiThread(() -> {
-                    csvBusy = false;
-                    if (isDestroyed() || isFinishing()) return;
-                    if (editor == null && (screen == Screen.RECORDS || screen == Screen.ANALYSIS)) renderScreen();
-                    message(count == 0 ? "這個檔案已經匯入過。" : "已匯入 " + count + " 筆。");
-                });
-            } catch (RuntimeException failure) {
-                runOnUiThread(() -> importFailed("寫入時發生錯誤，既有帳本維持完整，請再試一次。"));
-            }
-        }, "write-ledger-csv").start();
-    }
-
-    private void importFailed(String reason) {
-        csvFailed("無法匯入", reason == null ? "無法讀取 CSV。" : reason);
     }
 
     private void csvFailed(String title, String reason) {

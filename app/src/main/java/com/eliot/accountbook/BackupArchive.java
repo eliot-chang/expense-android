@@ -4,6 +4,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -41,10 +42,16 @@ final class BackupArchive {
     }
 
     static final class Snapshot {
+        final boolean fromZip;
         final PiggyCsv.Batch ledger;
         final List<SavedCategory> categories;
 
         Snapshot(PiggyCsv.Batch ledger, List<SavedCategory> categories) {
+            this(true, ledger, categories);
+        }
+
+        Snapshot(boolean fromZip, PiggyCsv.Batch ledger, List<SavedCategory> categories) {
+            this.fromZip = fromZip;
             this.ledger = ledger;
             this.categories = categories;
         }
@@ -56,6 +63,20 @@ final class BackupArchive {
             }
             return count;
         }
+    }
+
+    static Snapshot readAny(InputStream input) throws IOException {
+        BufferedInputStream buffered = new BufferedInputStream(input, 8192);
+        buffered.mark(8);
+        byte[] header = new byte[4];
+        int read = buffered.read(header);
+        buffered.reset();
+        boolean isZip = read >= 4 && header[0] == 'P' && header[1] == 'K'
+                && ((header[2] == 3 && header[3] == 4) || (header[2] == 5 && header[3] == 6));
+        if (isZip) {
+            return read(buffered);
+        }
+        return new Snapshot(false, PiggyCsv.read(buffered), new ArrayList<>());
     }
 
     static void write(OutputStream destination, List<Entry> entries, List<SavedCategory> categories)

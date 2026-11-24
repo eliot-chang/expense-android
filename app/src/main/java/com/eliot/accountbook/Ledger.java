@@ -263,12 +263,8 @@ final class Ledger extends SQLiteOpenHelper {
             if (replaceExisting) {
                 database.delete("entries", null, null);
                 database.delete("imports", null, null);
-                database.delete("categories", null, null);
-                if (snapshot.categories.isEmpty()) {
-                    for (Category category : Category.DEFAULTS) {
-                        insertCategory(database, category.name, Category.legacyIndex(category.iconKey));
-                    }
-                } else {
+                if (!snapshot.categories.isEmpty()) {
+                    database.delete("categories", null, null);
                     long order = 1;
                     for (BackupArchive.SavedCategory category : snapshot.categories) {
                         ContentValues values = new ContentValues();
