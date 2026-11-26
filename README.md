@@ -2,6 +2,14 @@
 
 一款輕量、本機優先（local-first）、零第三方程式碼套件依賴的 Android 個人記帳 App（Package: `com.eliot.accountbook`，最低支援 Android 8.0 / API 26）。
 
+## 介面預覽
+
+> 以下畫面擷取自 Android 模擬器，內容均為合成範例資料。
+
+| 記錄列表 | 記帳與匯率計算機 | 支出分析 | 自動與離線備份 |
+| :---: | :---: | :---: | :---: |
+| ![記錄列表](docs/screenshots/records.png) | ![記帳與匯率計算機](docs/screenshots/editor.png) | ![支出分析](docs/screenshots/analysis.png) | ![自動與離線備份](docs/screenshots/backup.png) |
+
 ## 主要功能
 
 - **快速記帳與內建算式鍵盤**：支援 `+ − × ÷` 即時運算、日期倒序列表與當日小計。
