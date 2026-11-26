@@ -95,6 +95,11 @@
 - 「分析」頁圓餅改為中空甜甜圈（中心顯示總支出），分類列加入類別圖示與水平比例進度條，點擊切片或分類列下鑽對應類別明細；「每日支出」採圓角柱狀圖並保留日均支出。
 - 已於獨立測試模擬器 `Pixel_10` 實測啟動器 R3 圖示與 `AccountBook` 名稱、CSV 匯入、記錄頁、編輯頁（外幣／手動匯率／刪除）、分析頁甜甜圈與點擊分類明細、每日柱狀圖、資料管理與外觀頁。
 
+## 0.7.3 名稱與備份設定調整
+
+- App 名稱更名為 `Expense`（套件名維持 `com.eliot.accountbook`），備份設定頁改為 Android／Google 系統加密自動備份與本機離線 ZIP／CSV 匯入還原，並提供明確系統路徑導引與系統設定捷徑。
+- 移除已由 R3 滿版圓餅取代的舊版圖示資源與早期介面原型檔。
+
 ## 圖庫來源
 
 圖庫隨 App 離線提供，採用 [Google Material 圖示庫的固定版本](https://github.com/google/material-design-icons/tree/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7)。
@@ -102,18 +107,6 @@
 - Material Symbols 收錄外框、圓角與銳角各 4,004 枚圖案和官方搜尋別名。隨附字型已固定在 24 pt 光學尺寸、400 字重、0 等級與未填滿。
 - 經典 Material Icons 收錄官方字型索引的實心、外框、圓角、銳角和雙色。圖示識別鍵採「字型樣式與名稱」儲存，舊版圖示索引在開啟帳本時對應原圖案。
 - Google 圖示遵循 [Apache 2.0 授權](licenses/material-design-icons.txt)。
-
-## Launcher 圖案素材
-
-使用內建 ImageGen 編輯 `Gemini_Generated_Image_17rl9s17rl9s17rl.jpeg`，轉出 432 px 透明 PNG，由 Android 自適應圖示使用 [launcher_pie.png](app/src/main/res/drawable-xxxhdpi/launcher_pie.png)。
-
-> Use case: background-extraction. The attached JPEG is the edit target. Extract the circular pie-chart emblem and its centered dollar coin as the transparent foreground for an Android launcher icon. Preserve the original graphite left semicircle and five distinct right-hand metal wedges in their original order, their brushed champagne gold and contrasting copper/rose tones, the black dividers, subtle highlights, and the single white dollar sign $. Keep the restrained photographic metal finish, precise radial geometry, and circular proportions. Remove the entire outer black rounded-square tile, its gold border, the white backdrop, and any external shadow. Center the full emblem inside a square with about 14% transparent margins on all sides and clean antialiased edges. Output true alpha transparency, no background, lettering, extra symbol, or additional border.
-
-## 放大金幣素材
-
-使用內建 ImageGen 擷取既有金幣的樣式，製作透明前景 [launcher_coin.png](app/src/main/res/drawable-xxxhdpi/launcher_coin.png)。圖示由原圓餅與放大金幣兩層組成。
-
-> Background-extraction asset for Android app. Extract and faithfully reproduce only the central circular brushed champagne-metal dollar coin from the supplied icon, isolated on transparent background. Keep the champagne-gold and warm silver rims, rich shaded bronze center, a single ivory white dollar sign $, straight head-on viewing angle and exact circular geometry. Remove all surrounding graphite and pie wedges, exterior shadows and all background. Center the whole round coin in the square; approximately 80% of canvas diameter. Genuine alpha transparency, crisp antialiased edge. This coin will be layered over the original pie, so preserve the original coin style as closely as possible.
 
 ## 依據
 

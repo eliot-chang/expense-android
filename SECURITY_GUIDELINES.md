@@ -71,3 +71,11 @@
 - App 名稱更名為 `Expense`（套件名維持 `com.eliot.accountbook`）。
 - 移除 Dropbox OAuth、背景 `JobService`、`DropboxCallbackActivity` 與 `RECEIVE_BOOT_COMPLETED` 權限，僅保留查詢匯率所需的 `INTERNET` 權限；啟動時一併清除舊版 `dropbox-backup` 偏好設定。
 - 開啟 Android Auto Backup（`android:allowBackup="true"`），透過 `res/xml/data_extraction_rules.xml`（API 31+）與 `res/xml/backup_rules.xml`（API 26–30）設定嚴格白名單，僅備份 SQLite 帳本資料庫目錄（`database/.`，完整包含 WAL／SHM）與 `sharedpref/appearance.xml`，並在雲端備份強制要求 `disableIfNoEncryptionCapabilities="true"`（鎖屏端對端加密）。
+
+### 發佈 GitHub 公開倉庫前強化（2026-11-26）
+
+- `MainActivity.readAnyImport` 區分 `IOException` 與未預期 `RuntimeException`，避免未預期執行期例外訊息直接暴露至介面。
+- `MainActivity.openSystemBackupSettings` 移除非公開 GMS 元件名稱（`com.google.android.gms.backup.component.BackupSettingsActivity`），改採公開標準 `Settings.ACTION_SETTINGS` 搭配介面操作路徑指引。
+- `AmountCalculation.evaluate` 新增 `null` 與 128 字元上限防呆，並於 `tests/AccountBookTests.java` 補齊單元測試。
+- `build-apk.sh` 明確註明預設 `build/local-debug.keystore` 僅供開發／本機側載使用，並支援透過環境變數（`RELEASE_KEYSTORE`、`RELEASE_STORE_PASS`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASS`）以 `apksigner` 的 `env:` 模式傳遞正式簽章金鑰，避免密碼暴露於命令列參數。
+- 移除授權與來源不明之早期原型目錄 `2_interface prototype/` 與未引用之舊版圖示資源；於 `.gitignore` 補上 `/HANDOFF.md` 與 `Gemini_Generated_Image_*.jpeg`，並改寫 Git 歷史移除個人信箱與早期原型檔。

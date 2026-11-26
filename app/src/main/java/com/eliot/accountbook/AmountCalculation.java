@@ -5,6 +5,8 @@ import java.math.MathContext;
 import java.math.RoundingMode;
 
 final class AmountCalculation {
+    static final int MAX_EXPRESSION_LENGTH = 128;
+
     private final String expression;
     private int index;
 
@@ -14,6 +16,9 @@ final class AmountCalculation {
     }
 
     static String evaluate(String input) {
+        if (input == null || input.length() > MAX_EXPRESSION_LENGTH) {
+            throw new NumberFormatException("金額算式過長");
+        }
         AmountCalculation parser = new AmountCalculation(input);
         BigDecimal total = parser.term();
         while (parser.hasNext()) {

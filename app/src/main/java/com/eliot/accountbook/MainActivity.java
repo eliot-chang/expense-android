@@ -1092,9 +1092,11 @@ public final class MainActivity extends Activity {
                 13, secondary, false), 8);
         append(statusCard, text("換機或重裝同簽章版本時，系統會自動還原帳本資料。",
                 12, secondary, false), 6);
+        append(statusCard, text("可在手機「設定 → Google → 備份」（或「系統 → 備份」）查看與選擇備份的 Google 帳號，或手動立即備份。",
+                12, secondary, false), 6);
         append(settings, statusCard, 8);
 
-        Button openSystem = button("開啟手機「Google 備份」設定", true);
+        Button openSystem = button("開啟手機系統設定", true);
         openSystem.setOnClickListener(view -> openSystemBackupSettings());
         append(settings, openSystem, 12);
 
@@ -1108,19 +1110,11 @@ public final class MainActivity extends Activity {
     }
 
     private void openSystemBackupSettings() {
-        Intent[] candidates = {
-                new Intent().setClassName("com.google.android.gms",
-                        "com.google.android.gms.backup.component.BackupSettingsActivity"),
-                new Intent(Settings.ACTION_PRIVACY_SETTINGS),
-                new Intent(Settings.ACTION_SETTINGS)
-        };
-        for (Intent intent : candidates) {
-            try {
-                startActivity(intent);
-                return;
-            } catch (RuntimeException ignored) {}
+        try {
+            startActivity(new Intent(Settings.ACTION_SETTINGS));
+        } catch (RuntimeException ignored) {
+            message("無法開啟手機系統設定頁。");
         }
-        message("無法開啟系統備份設定頁。");
     }
 
     // -------------------------------------------------------------------------
@@ -1575,9 +1569,11 @@ public final class MainActivity extends Activity {
                 if (stream == null) throw new IOException("無法開啟這個檔案。");
                 BackupArchive.Snapshot snapshot = BackupArchive.readAny(stream);
                 runOnUiThread(() -> previewBackupRestore(snapshot));
-            } catch (IOException | RuntimeException failure) {
+            } catch (IOException failure) {
                 runOnUiThread(() -> csvFailed("無法匯入檔案",
                         failure.getMessage() == null ? "無法解析這個 CSV 或 ZIP 檔案。" : failure.getMessage()));
+            } catch (RuntimeException failure) {
+                runOnUiThread(() -> csvFailed("無法匯入檔案", "無法解析這個 CSV 或 ZIP 檔案。"));
             }
         }, "read-ledger-import").start();
     }

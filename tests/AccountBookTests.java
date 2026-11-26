@@ -32,6 +32,10 @@ public final class AccountBookTests {
         checkEq("12.5", AmountCalculation.evaluate("25 − 12.5"));
         expectThrows(() -> AmountCalculation.evaluate("100÷0"), ArithmeticException.class);
         expectThrows(() -> AmountCalculation.evaluate("100+"), NumberFormatException.class);
+        expectThrows(() -> AmountCalculation.evaluate(null), NumberFormatException.class);
+        StringBuilder oversized = new StringBuilder();
+        for (int i = 0; i < AmountCalculation.MAX_EXPRESSION_LENGTH + 1; i++) oversized.append('1');
+        expectThrows(() -> AmountCalculation.evaluate(oversized.toString()), NumberFormatException.class);
         passed++;
     }
 
