@@ -3,8 +3,8 @@ package com.eliot.accountbook;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DatePickerDialog;
+import android.app.backup.BackupManager;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.content.res.TypedArray;
@@ -13,12 +13,12 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -49,7 +49,6 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.Spinner;
-import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -59,7 +58,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.text.DateFormat;
 import java.text.NumberFormat;
 import java.time.LocalDate;
 import java.time.YearMonth;
@@ -134,21 +132,6 @@ public final class MainActivity extends Activity {
     private SettingsPage settingsPage = SettingsPage.ROOT;
     private Appearance.Palette palette;
     private boolean csvBusy;
-    private TextView backupStatus;
-    private boolean backupConnectedView;
-    private boolean backupLinkingView;
-    private final SharedPreferences.OnSharedPreferenceChangeListener backupListener = (prefs, key) -> runOnUiThread(() -> {
-        if (isDestroyed() || isFinishing() || editor != null) return;
-        if (screen == Screen.SETTINGS && settingsPage == SettingsPage.BACKUP) {
-            boolean connectedNow = DropboxBackup.connected(this);
-            boolean linkingNow = DropboxBackup.isLinking(this);
-            if (connectedNow != backupConnectedView || linkingNow != backupLinkingView) {
-                showBackupSettings();
-                return;
-            }
-        }
-        if (backupStatus != null) updateBackupStatus();
-    });
     private final ExecutorService fxExecutor = Executors.newFixedThreadPool(3);
     private final Map<String, List<Consumer<FxQuote>>> fxRequests = new LinkedHashMap<>();
     private final Set<String> attemptedMonthQuotes = new LinkedHashSet<>();
@@ -196,7 +179,7 @@ public final class MainActivity extends Activity {
 
         ledger = new Ledger(getApplicationContext());
         materialIcons = new MaterialIcons(this);
-        DropboxBackup.preferences(this).registerOnSharedPreferenceChangeListener(backupListener);
+        deleteSharedPreferences("dropbox-backup");
         Bundle savedEditor = state == null ? null : state.getBundle("editor");
         if (state != null) {
             String savedScreen = state.getString("screen", Screen.RECORDS.name());
@@ -218,25 +201,12 @@ public final class MainActivity extends Activity {
             if (Appearance.takeAppearanceReturn(this)) {
                 screen = Screen.SETTINGS;
                 settingsPage = SettingsPage.APPEARANCE;
-            } else if (DropboxBackup.takeBackupReturn(this)) {
-                screen = Screen.SETTINGS;
-                settingsPage = SettingsPage.BACKUP;
             }
         }
         if (savedEditor == null) {
             renderScreen();
         } else {
             editor = new Editor(savedEditor, state.getBundle("original"));
-        }
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        if (editor == null && DropboxBackup.takeBackupReturn(this)) {
-            screen = Screen.SETTINGS;
-            settingsPage = SettingsPage.BACKUP;
-            showSettings();
         }
     }
 
@@ -262,7 +232,6 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        DropboxBackup.preferences(this).unregisterOnSharedPreferenceChangeListener(backupListener);
         fxExecutor.shutdownNow();
         ledger.close();
         super.onDestroy();
@@ -295,7 +264,6 @@ public final class MainActivity extends Activity {
         }
         if (next != Screen.SETTINGS) {
             settingsPage = SettingsPage.ROOT;
-            backupStatus = null;
         }
         screen = next;
         editor = null;
@@ -865,7 +833,7 @@ public final class MainActivity extends Activity {
             try (Ledger worker = new Ledger(getApplicationContext())) {
                 result = worker.cachedQuote(currency, date);
                 if (result == null) result = Frankfurter.historical(currency, date);
-                if (worker.saveQuote(currency, date, result) > 0) BackupJobs.changed(getApplicationContext());
+                if (worker.saveQuote(currency, date, result) > 0) notifyBackupChanged();
             } catch (IOException | RuntimeException unavailable) {
                 result = null;
             }
@@ -883,8 +851,11 @@ public final class MainActivity extends Activity {
     // Settings & Subpages
     // -------------------------------------------------------------------------
 
+    private void notifyBackupChanged() {
+        new BackupManager(getApplicationContext()).dataChanged();
+    }
+
     private void openSettings(SettingsPage destination) {
-        backupStatus = null;
         settingsPage = destination;
         showSettings();
     }
@@ -913,8 +884,8 @@ public final class MainActivity extends Activity {
         LinearLayout dataCard = groupedCard();
         addMenuRow(dataCard, "symbols_outlined:swap_horiz", "資料管理", "匯入／還原（CSV、ZIP）與備份匯出",
                 () -> openSettings(SettingsPage.DATA), false);
-        addMenuRow(dataCard, "symbols_outlined:cloud_done", "雲端備份",
-                DropboxBackup.connected(this) ? "Dropbox 已連結" : "尚未連結 Dropbox",
+        addMenuRow(dataCard, "symbols_outlined:cloud_done", "自動備份",
+                "Google 系統每日加密自動備份",
                 () -> openSettings(SettingsPage.BACKUP), true);
         append(content, dataCard, 6);
 
@@ -955,7 +926,7 @@ public final class MainActivity extends Activity {
         append(content, sectionHeader("匯入與還原"), 8);
         LinearLayout importCard = groupedCard();
         addMenuRow(importCard, "symbols_outlined:restore", "匯入 / 還原帳本",
-                "自動辨識小豬 CSV、AccountBook CSV 與完整備份 ZIP，支援合併或覆蓋",
+                "自動辨識小豬 CSV、Expense CSV 與完整備份 ZIP，支援合併或覆蓋",
                 this::openLedgerImport, false);
         append(content, importCard, 6);
 
@@ -978,7 +949,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showBackupSettings() {
-        LinearLayout page = settingsSubpage("雲端備份");
+        LinearLayout page = settingsSubpage("自動備份");
         addBackupSettings(settingsContent(page));
         showPage(page, true);
     }
@@ -1108,164 +1079,48 @@ public final class MainActivity extends Activity {
     }
 
     private void addBackupSettings(LinearLayout settings) {
-        backupConnectedView = DropboxBackup.connected(this);
-        backupLinkingView = DropboxBackup.isLinking(this);
         LinearLayout statusCard = cardContainer(18);
-        backupStatus = text("", 14, foreground, false);
-        backupStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        append(statusCard, text("同步狀態", 12, secondary, true), 0);
-        append(statusCard, backupStatus, 6);
+        LinearLayout head = horizontal();
+        head.addView(text("Google 系統自動備份", 16, foreground, true),
+                new LinearLayout.LayoutParams(0, WRAP, 1));
+        TextView badge = text("已啟用", 12, onActiveContainer, true);
+        badge.setBackground(pillSurface(activeContainer, Color.TRANSPARENT, 99));
+        badge.setPadding(dp(10), dp(4), dp(10), dp(4));
+        head.addView(badge, new LinearLayout.LayoutParams(WRAP, WRAP));
+        append(statusCard, head, 0);
+        append(statusCard, text("帳本資料庫與外觀偏好會由 Android 系統在充電、待機且連上 Wi-Fi 時，每日自動以裝置鎖屏端對端加密備份至你的 Google 帳號。",
+                13, secondary, false), 8);
+        append(statusCard, text("換機或重裝同簽章版本時，系統會自動還原帳本資料。",
+                12, secondary, false), 6);
         append(settings, statusCard, 8);
-        updateBackupStatus();
 
-        if (backupLinkingView) {
-            Button pending = button("正在完成 Dropbox 授權...", true);
-            pending.setEnabled(false);
-            pending.setAlpha(0.7f);
-            append(settings, pending, 14);
-        } else if (backupConnectedView) {
-            LinearLayout controlsCard = cardContainer(18);
-            Switch automatic = new Switch(this);
-            automatic.setText("Dropbox 自動備份");
-            automatic.setTextSize(15);
-            automatic.setTextColor(foreground);
-            automatic.setMinHeight(dp(48));
-            automatic.setChecked(BackupJobs.automatic(this));
-            automatic.setOnCheckedChangeListener((view, enabled) -> BackupJobs.configure(this, enabled));
-            append(controlsCard, automatic, 0);
-            append(settings, controlsCard, 12);
+        Button openSystem = button("開啟手機「Google 備份」設定", true);
+        openSystem.setOnClickListener(view -> openSystemBackupSettings());
+        append(settings, openSystem, 12);
 
-            Button now = button("立即備份到 Dropbox", true);
-            now.setOnClickListener(view -> {
-                BackupJobs.now(this);
-                message("備份已排程。");
-            });
-            append(settings, now, 12);
-
-            Button disconnect = button("解除連結 Dropbox", false);
-            disconnect.setTextColor(danger);
-            disconnect.setOnClickListener(view -> alert("解除連結 Dropbox？")
-                    .setNegativeButton("取消", null).setPositiveButton("解除連結", (dialog, which) -> {
-                        BackupJobs.disconnect(this);
-                        showSettings();
-                    }).show());
-            append(settings, disconnect, 10);
-        } else {
-            String configuredKey = DropboxBackup.configuredAppKey(this);
-            if (!configuredKey.isEmpty()) {
-                Button connect = button("一鍵連結 Dropbox", true);
-                connect.setOnClickListener(view -> startOneTapDropboxLink(configuredKey));
-                append(settings, connect, 14);
-                append(settings, text("點擊後將開啟 Dropbox 授權頁，按下「允許」即會自動返回並開始備份。",
-                        12, secondary, false), 8);
-                Button manual = button("使用其他 App Key 手動連結", false);
-                manual.setOnClickListener(view -> startDropboxLink());
-                append(settings, manual, 12);
-            } else {
-                Button connect = button("連結 Dropbox", true);
-                connect.setOnClickListener(view -> startDropboxLink());
-                append(settings, connect, 14);
-            }
-        }
-
-        append(settings, sectionHeader("本機備份檔"), 20);
+        append(settings, sectionHeader("本機離線備份"), 20);
         LinearLayout localCard = groupedCard();
-        addMenuRow(localCard, "symbols_outlined:folder_zip", "匯出備份檔（ZIP）",
-                "儲存到本機或雲端硬碟", this::openBackupFile, false);
+        addMenuRow(localCard, "symbols_outlined:folder_zip", "匯出完整備份（ZIP）",
+                "儲存到本機或任意雲端硬碟", this::openBackupFile, false);
         addMenuRow(localCard, "symbols_outlined:restore", "匯入 / 還原帳本（CSV / ZIP）",
-                "自動支援小豬 CSV、AccountBook CSV 與備份 ZIP", this::openLedgerImport, true);
+                "自動支援小豬 CSV、Expense CSV 與備份 ZIP", this::openLedgerImport, true);
         append(settings, localCard, 6);
     }
 
-    private void updateBackupStatus() {
-        SharedPreferences prefs = DropboxBackup.preferences(this);
-        long success = prefs.getLong("lastSuccess", 0);
-        String status = DropboxBackup.isLinking(this) ? "正在完成 Dropbox 授權..."
-                : DropboxBackup.connected(this) ? "Dropbox 已連結" : "尚未連結雲端帳戶";
-        if (success != 0) status += "\n上次備份 " + DateFormat.getDateTimeInstance().format(new Date(success));
-        String error = prefs.getString("lastError", "");
-        if (!error.isEmpty()) status += "\n" + error;
-        backupStatus.setText(status);
-    }
-
-    private void startOneTapDropboxLink(String appKey) {
-        try {
-            DropboxBackup.Flow flow = DropboxBackup.startOneTap(this, appKey);
-            startActivity(new Intent(Intent.ACTION_VIEW, flow.authorization));
-        } catch (Exception unavailable) {
-            message("無法開啟 Dropbox 授權頁，請確認裝置有可用瀏覽器。");
-        }
-    }
-
-    private void startDropboxLink() {
-        LinearLayout wrapper = dialogContent();
-        append(wrapper, text("在 Dropbox App Console 建立 App Folder 應用程式，啟用 files.content.write。",
-                14, secondary, false), 0);
-        EditText key = input("", "Dropbox App Key", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        append(wrapper, key, 10);
-        AlertDialog dialog = alert("連結 Dropbox").setView(wrapper)
-                .setNegativeButton("取消", null).setPositiveButton("開啟授權頁", null).create();
-        dialog.setOnShowListener(shown -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+    private void openSystemBackupSettings() {
+        Intent[] candidates = {
+                new Intent().setClassName("com.google.android.gms",
+                        "com.google.android.gms.backup.component.BackupSettingsActivity"),
+                new Intent(Settings.ACTION_PRIVACY_SETTINGS),
+                new Intent(Settings.ACTION_SETTINGS)
+        };
+        for (Intent intent : candidates) {
             try {
-                DropboxBackup.Flow flow = new DropboxBackup.Flow(key.getText().toString().trim());
-                startActivity(new Intent(Intent.ACTION_VIEW, flow.authorization));
-                dialog.dismiss();
-                finishDropboxLink(flow);
-            } catch (IllegalArgumentException invalid) {
-                key.setError("請輸入有效的 Dropbox App Key。");
-            } catch (Exception unavailable) {
-                message("無法開啟 Dropbox 授權頁。");
-            }
-        }));
-        dialog.show();
-    }
-
-    private void finishDropboxLink(DropboxBackup.Flow flow) {
-        LinearLayout wrapper = dialogContent();
-        EditText code = input("", "貼上 Dropbox 提供的一次性授權碼",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        append(wrapper, code, 0);
-        AlertDialog dialog = alert("輸入 Dropbox 授權碼").setView(wrapper)
-                .setNegativeButton("取消", null).setPositiveButton("連結", null).create();
-        dialog.setOnShowListener(shown -> {
-            Button connect = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            connect.setOnClickListener(view -> {
-                String value = code.getText().toString().trim();
-                if (value.isEmpty()) {
-                    code.setError("請貼上授權碼。");
-                    return;
-                }
-                connect.setEnabled(false);
-                new Thread(() -> {
-                    try {
-                        String refresh = DropboxBackup.exchange(flow, value);
-                        runOnUiThread(() -> {
-                            if (!isDestroyed() && dialog.isShowing()) completeDropboxLink(dialog, flow.appKey, refresh);
-                        });
-                    } catch (Exception unavailable) {
-                        runOnUiThread(() -> {
-                            if (!dialog.isShowing()) return;
-                            connect.setEnabled(true);
-                            code.setError("授權未完成，請檢查授權碼後再試。");
-                        });
-                    }
-                }, "link-dropbox").start();
-            });
-        });
-        dialog.show();
-    }
-
-    private void completeDropboxLink(AlertDialog dialog, String key, String refresh) {
-        try {
-            DropboxBackup.connect(this, key, refresh);
-            BackupJobs.configure(this, true);
-            BackupJobs.now(this);
-            dialog.dismiss();
-            showSettings();
-        } catch (Exception unavailable) {
-            dialog.dismiss();
-            message("無法儲存 Dropbox 授權，請重新連結。");
+                startActivity(intent);
+                return;
+            } catch (RuntimeException ignored) {}
         }
+        message("無法開啟系統備份設定頁。");
     }
 
     // -------------------------------------------------------------------------
@@ -1277,7 +1132,6 @@ public final class MainActivity extends Activity {
     }
 
     private void showCategorySettings(int scrollY) {
-        backupStatus = null;
         LinearLayout page = page();
         append(page, titleBar("交易類別",
                 iconButton(R.drawable.icon_back, "返回設定", () -> openSettings(SettingsPage.ROOT)),
@@ -1439,7 +1293,7 @@ public final class MainActivity extends Activity {
             if (source == destination || destination < 0) return;
             try {
                 if (ledger.moveCategory(categories.get(source).name, categories.get(destination).name)) {
-                    BackupJobs.changed(MainActivity.this);
+                    notifyBackupChanged();
                     showCategorySettings(list.getScrollY());
                 }
             } catch (RuntimeException failure) {
@@ -1487,7 +1341,7 @@ public final class MainActivity extends Activity {
                         name.setError(duplicate.getMessage());
                         return;
                     }
-                    BackupJobs.changed(this);
+                    notifyBackupChanged();
                     dialog.dismiss();
                     showCategorySettings();
                 }));
@@ -1613,7 +1467,7 @@ public final class MainActivity extends Activity {
                 .setMessage("既有交易會保留這個類別，之後若需要也可重新建立同名類別。")
                 .setNegativeButton("取消", null).setPositiveButton("刪除", (dialog, which) -> {
                     ledger.removeCategory(category.name);
-                    BackupJobs.changed(this);
+                    notifyBackupChanged();
                     showCategorySettings();
                 }).show();
     }
@@ -1628,7 +1482,7 @@ public final class MainActivity extends Activity {
             return;
         }
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("application/zip").putExtra(Intent.EXTRA_TITLE, "AccountBook-backup-" + LocalDate.now() + ".zip");
+                .setType("application/zip").putExtra(Intent.EXTRA_TITLE, "Expense-backup-" + LocalDate.now() + ".zip");
         try {
             csvBusy = true;
             startActivityForResult(intent, CREATE_BACKUP);
@@ -1663,9 +1517,9 @@ public final class MainActivity extends Activity {
                 .addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("text/csv");
         if (requestCode == CREATE_CSV) {
-            intent.putExtra(Intent.EXTRA_TITLE, "AccountBook-" + LocalDate.now() + ".csv");
+            intent.putExtra(Intent.EXTRA_TITLE, "Expense-" + LocalDate.now() + ".csv");
         } else if (requestCode == CREATE_SAFE_CSV) {
-            intent.putExtra(Intent.EXTRA_TITLE, "AccountBook-sheet-" + LocalDate.now() + ".csv");
+            intent.putExtra(Intent.EXTRA_TITLE, "Expense-sheet-" + LocalDate.now() + ".csv");
         }
         try {
             csvBusy = true;
@@ -1763,7 +1617,7 @@ public final class MainActivity extends Activity {
         new Thread(() -> {
             try (Ledger worker = new Ledger(getApplicationContext())) {
                 int count = worker.restoreBackup(snapshot, replaceExisting);
-                if (count > 0 || replaceExisting) BackupJobs.changed(getApplicationContext());
+                if (count > 0 || replaceExisting) notifyBackupChanged();
                 runOnUiThread(() -> {
                     csvBusy = false;
                     if (isDestroyed() || isFinishing()) return;
@@ -2710,7 +2564,7 @@ public final class MainActivity extends Activity {
                     .setNegativeButton("取消", null)
                     .setPositiveButton("刪除", (dialog, which) -> {
                         if (ledger.deleteEntry(id)) {
-                            BackupJobs.changed(MainActivity.this);
+                            notifyBackupChanged();
                             openScreen(screen);
                             message("已刪除記錄。");
                         } else {
@@ -3213,7 +3067,7 @@ public final class MainActivity extends Activity {
             }
             hideKeyboard(amount);
             month = YearMonth.from(date);
-            BackupJobs.changed(MainActivity.this);
+            notifyBackupChanged();
             recordsDate = date;
             if (nextEntry) showEditor(null, LocalDate.now());
             else openScreen(screen);

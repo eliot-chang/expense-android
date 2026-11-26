@@ -65,3 +65,9 @@
 - 新增單一用途 `DropboxCallbackActivity` 承接 `com.eliot.accountbook://dropbox-auth` 回呼；`MainActivity` 維持 `exported="false"`。
 - 授權流程採 OAuth 2.0 PKCE（`S256`）搭配隨機 24-byte `state` 防 CSRF、常數時間比對（`MessageDigest.isEqual`）、10 分鐘逾時與單次消耗（回呼讀取後立即清除暫存 `code_verifier` 與 `state`）。
 - 補上 `DropboxBackup.decrypt` 密文長度檢查（防損毀密文越界）。
+
+## 0.7.3 改用 Android／Google 系統加密自動備份（2026-11-26）
+
+- App 名稱更名為 `Expense`（套件名維持 `com.eliot.accountbook`）。
+- 移除 Dropbox OAuth、背景 `JobService`、`DropboxCallbackActivity` 與 `RECEIVE_BOOT_COMPLETED` 權限，僅保留查詢匯率所需的 `INTERNET` 權限；啟動時一併清除舊版 `dropbox-backup` 偏好設定。
+- 開啟 Android Auto Backup（`android:allowBackup="true"`），透過 `res/xml/data_extraction_rules.xml`（API 31+）與 `res/xml/backup_rules.xml`（API 26–30）設定嚴格白名單，僅備份 SQLite 帳本資料庫目錄（`database/.`，完整包含 WAL／SHM）與 `sharedpref/appearance.xml`，並在雲端備份強制要求 `disableIfNoEncryptionCapabilities="true"`（鎖屏端對端加密）。

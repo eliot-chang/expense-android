@@ -118,7 +118,7 @@ final class BackupArchive {
             while ((entry = zip.getNextEntry()) != null) {
                 entryCount++;
                 if (entryCount > MAX_ZIP_ENTRIES) {
-                    throw new IOException("備份檔內容過多，無法識別為 AccountBook 備份。");
+                    throw new IOException("備份檔內容過多，無法識別為 Expense 備份。");
                 }
                 String name = entry.getName();
                 if (name == null || name.contains("..") || name.startsWith("/") || name.contains("\\")) {
@@ -144,7 +144,7 @@ final class BackupArchive {
         }
 
         if (ledgerBytes == null) {
-            throw new IOException("這不是有效的 AccountBook 備份檔（缺少 ledger.csv）。");
+            throw new IOException("這不是有效的 Expense 備份檔（缺少 ledger.csv）。");
         }
         PiggyCsv.Batch batch = PiggyCsv.read(new ByteArrayInputStream(ledgerBytes), false,
                 maxEntryBytes, PiggyCsv.MAX_ROWS);
