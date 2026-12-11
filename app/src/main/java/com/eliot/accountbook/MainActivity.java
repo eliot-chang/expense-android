@@ -8,11 +8,18 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.content.res.TypedArray;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorFilter;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
@@ -36,6 +43,7 @@ import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.AbsListView;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.BaseAdapter;
@@ -285,17 +293,26 @@ public final class MainActivity extends Activity {
     private void showRecords() {
         rememberRecordPosition();
         LinearLayout page = page();
-        append(page, pageTitle("記錄"), 0);
         List<Entry> entries = ledger.inMonth(month);
         MonthlySummary summary = MonthlySummary.spending(entries);
         Map<String, String> iconMap = ledger.categoryIconMap();
-        appendMonthlyOverview(page, summary);
+        EntryRows rows = new EntryRows(entries, month, summary.days, iconMap);
+
+        LocalDate today = LocalDate.now();
+        YearMonth currentMonth = YearMonth.from(today);
+        int todayPos = month.equals(currentMonth) ? rows.positionOf(today) : -1;
         ListView list = new ListView(this);
+        TodayIconDrawable todayIcon = new TodayIconDrawable(today.getDayOfMonth(), dp(24),
+                getResources().getDisplayMetrics().density, action);
+        boolean[] todayEmphasized = {true};
+        ImageButton todayButton = createTodayButton(today, todayIcon, () -> jumpToToday(today, list, rows));
+        append(page, titleBar("記錄", null, todayButton), 0);
+
+        appendMonthlyOverview(page, summary);
         list.setDivider(null);
         list.setSelector(new ColorDrawable(Color.TRANSPARENT));
         list.setClipToPadding(false);
         list.setPadding(0, dp(4), 0, dp(16));
-        EntryRows rows = new EntryRows(entries, month, summary.days, iconMap);
         list.setAdapter(rows);
         list.setOnItemClickListener((items, view, position, id) -> {
             HistoryRow row = rows.getItem(position);
@@ -311,8 +328,166 @@ public final class MainActivity extends Activity {
             recordsOffset = 0;
             recordsDate = null;
         }
-        list.setSelectionFromTop(Math.min(recordsPosition, rows.getCount() - 1), recordsOffset);
+        int targetPos = Math.min(recordsPosition, Math.max(0, rows.getCount() - 1));
+        list.setSelectionFromTop(targetPos, recordsOffset);
+
+        Runnable syncTodayButton = () -> {
+            boolean emphasized;
+            if (todayPos < 0) {
+                emphasized = true;
+            } else {
+                int first = list.getFirstVisiblePosition();
+                int last = list.getLastVisiblePosition();
+                if (last < first) {
+                    emphasized = targetPos != todayPos;
+                } else {
+                    boolean visible = todayPos >= first && todayPos <= last;
+                    if (visible && todayPos == first) {
+                        View firstChild = list.getChildAt(0);
+                        if (firstChild != null && firstChild.getBottom() <= dp(12)) visible = false;
+                    }
+                    emphasized = !visible;
+                }
+            }
+            if (todayEmphasized[0] != emphasized) {
+                todayEmphasized[0] = emphasized;
+                applyTodayButtonStyle(todayButton, todayIcon, emphasized);
+            }
+        };
+        applyTodayButtonStyle(todayButton, todayIcon, todayPos < 0 || targetPos != todayPos);
+        todayEmphasized[0] = todayPos < 0 || targetPos != todayPos;
+        list.setOnScrollListener(new AbsListView.OnScrollListener() {
+            @Override public void onScrollStateChanged(AbsListView view, int scrollState) {
+                syncTodayButton.run();
+            }
+            @Override public void onScroll(AbsListView view, int firstVisibleItem,
+                                           int visibleItemCount, int totalItemCount) {
+                if (visibleItemCount > 0) syncTodayButton.run();
+            }
+        });
+        list.post(syncTodayButton);
         refreshPendingQuotes(entries);
+    }
+
+    private ImageButton createTodayButton(LocalDate today, TodayIconDrawable icon, Runnable onClick) {
+        ImageButton button = new ImageButton(this);
+        button.setImageDrawable(icon);
+        button.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        button.setPadding(dp(12), dp(12), dp(12), dp(12));
+        button.setMinimumWidth(dp(48));
+        button.setMinimumHeight(dp(48));
+        button.setContentDescription("回到今天（" + today.getMonthValue() + " 月 " + today.getDayOfMonth() + " 日）");
+        button.setOnClickListener(view -> onClick.run());
+        return button;
+    }
+
+    private void applyTodayButtonStyle(ImageButton button, TodayIconDrawable icon, boolean emphasized) {
+        int tint = emphasized ? action : withAlpha(secondary, 195);
+        icon.setColor(tint);
+        int fill = emphasized ? withAlpha(action, 24) : withAlpha(surface, 190);
+        int stroke = emphasized ? withAlpha(action, 65) : hairline;
+        Drawable circle = new InsetDrawable(pillSurface(fill, stroke, 99), dp(4));
+        Drawable mask = new InsetDrawable(pillSurface(Color.WHITE, Color.TRANSPARENT, 99), dp(4));
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), circle, mask));
+    }
+
+    private void jumpToToday(LocalDate renderedToday, ListView list, EntryRows rows) {
+        LocalDate now = LocalDate.now();
+        YearMonth targetMonth = YearMonth.from(now);
+        if (!month.equals(targetMonth) || !now.equals(renderedToday)) {
+            recordsList = null;
+            recordsPosition = 0;
+            recordsOffset = 0;
+            recordsDate = now;
+            month = targetMonth;
+            analysisCategory = null;
+            attemptedMonthQuotes.clear();
+            renderScreen();
+            return;
+        }
+        int target = rows.positionOf(now);
+        recordsPosition = target;
+        recordsOffset = 0;
+        if (Math.abs(list.getFirstVisiblePosition() - target) <= 12) {
+            list.smoothScrollToPositionFromTop(target, 0, 260);
+        } else {
+            list.setSelectionFromTop(target, 0);
+        }
+    }
+
+    private static final class TodayIconDrawable extends Drawable {
+        private final String dayText;
+        private final int sizePx;
+        private final float density;
+        private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint dividerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF box = new RectF();
+
+        TodayIconDrawable(int dayOfMonth, int sizePx, float density, int color) {
+            this.dayText = String.valueOf(dayOfMonth);
+            this.sizePx = sizePx;
+            this.density = density;
+            strokePaint.setStyle(Paint.Style.STROKE);
+            strokePaint.setStrokeCap(Paint.Cap.ROUND);
+            strokePaint.setStrokeJoin(Paint.Join.ROUND);
+            dividerPaint.setStyle(Paint.Style.STROKE);
+            dividerPaint.setStrokeCap(Paint.Cap.ROUND);
+            textPaint.setTextAlign(Paint.Align.CENTER);
+            textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            setColor(color);
+        }
+
+        void setColor(int color) {
+            strokePaint.setColor(color);
+            dividerPaint.setColor(withAlpha(color, 175));
+            textPaint.setColor(color);
+            invalidateSelf();
+        }
+
+        @Override public int getIntrinsicWidth() { return sizePx; }
+        @Override public int getIntrinsicHeight() { return sizePx; }
+
+        @Override
+        public void draw(Canvas canvas) {
+            Rect b = getBounds();
+            float side = Math.min(b.width(), b.height());
+            if (side <= 0) return;
+            float left = b.left + (b.width() - side) / 2f;
+            float top = b.top + (b.height() - side) / 2f;
+            float u = side / 24f;
+
+            strokePaint.setStrokeWidth(Math.max(1.5f * density, 1.8f * u));
+            dividerPaint.setStrokeWidth(Math.max(1.1f * density, 1.3f * u));
+
+            box.set(left + 3.5f * u, top + 4.8f * u, left + 20.5f * u, top + 20.8f * u);
+            canvas.drawRoundRect(box, 2.8f * u, 2.8f * u, strokePaint);
+            canvas.drawLine(left + 8.0f * u, top + 2.5f * u, left + 8.0f * u, top + 5.6f * u, strokePaint);
+            canvas.drawLine(left + 16.0f * u, top + 2.5f * u, left + 16.0f * u, top + 5.6f * u, strokePaint);
+            canvas.drawLine(left + 3.8f * u, top + 9.2f * u, left + 20.2f * u, top + 9.2f * u, dividerPaint);
+
+            textPaint.setTextSize((dayText.length() >= 2 ? 8.8f : 9.6f) * u);
+            Paint.FontMetrics fm = textPaint.getFontMetrics();
+            float centerY = top + 15.1f * u - (fm.ascent + fm.descent) / 2f;
+            canvas.drawText(dayText, left + 12f * u, centerY, textPaint);
+        }
+
+        @Override public void setAlpha(int alpha) {
+            strokePaint.setAlpha(alpha);
+            dividerPaint.setAlpha(alpha);
+            textPaint.setAlpha(alpha);
+            invalidateSelf();
+        }
+
+        @Override public void setColorFilter(ColorFilter colorFilter) {
+            strokePaint.setColorFilter(colorFilter);
+            dividerPaint.setColorFilter(colorFilter);
+            textPaint.setColorFilter(colorFilter);
+            invalidateSelf();
+        }
+
+        @Override @SuppressWarnings("deprecation")
+        public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 
     private void rememberRecordPosition() {
