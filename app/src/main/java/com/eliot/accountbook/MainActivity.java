@@ -3240,7 +3240,7 @@ public final class MainActivity extends Activity {
             month = YearMonth.from(date);
             notifyBackupChanged();
             recordsDate = date;
-            if (nextEntry) showEditor(null, LocalDate.now());
+            if (nextEntry) showEditor(null, date);
             else openScreen(screen);
             message(id == 0 ? "已新增記錄。" : "已儲存修改。");
         }
